@@ -1,6 +1,6 @@
 # Handoff activo — QABase
 
-Actualizado: 2026-11-11 20:48 UTC
+Actualizado: 2026-11-23 14:16 UTC
 
 ## Objetivo
 
@@ -9,25 +9,38 @@ JaegerPayment2 por reverse proxy HTTP.
 
 ## Estado
 
-- Rama **`feat/proxy-jaeger-payment2`**; el árbol de trabajo incluye ahora el
-  arranque automático (commit pendiente al cerrar este hito).
+- Rama **`feat/proxy-jaeger-payment2`**, con el arranque automático ya
+  integrado en commits anteriores.
 - **Tarea programada `QABase` registrada** (SYSTEM, disparador *Al iniciar el
   sistema* con 30 s de retardo + comprobación repetida cada 5 minutos).
   Verificada: `LastTaskResult=0`, `node dist/server.js` corriendo como
   `NT AUTHORITY\SYSTEM`, `GET /api/health` → 200 y el vigilante dejando su
   pasada en el log sin lanzar una segunda instancia.
-- `npm run verify` en verde tras el cambio (sin tocar código de la app).
-- Proxies escuchando en `10.4.24.18`: GitLab `8081`, Sentinel `3500`,
-  MongoDB `27017`, DocumentDB `27018` y Jaeger `16687`. Mantis (`80`, `8080`)
-  sigue detenido.
+- `npm run verify` en verde el 2026-11-23. Incluye la corrección de un test de
+  UI que usaba fechas fijas ya vencidas (`AccessAssignmentFormDialog.test.tsx`);
+  ahora calcula las fechas con `peruToday()` y `addDaysToDateOnly()`.
+- QABase arriba en `http://127.0.0.1:3000` (API y SPA compilada en el mismo
+  puerto). El vigilante lo reinició solo a las `14:03 UTC` tras el arranque y
+  sigue dejando su pasada cada 5 minutos.
+- Los seis proxies están escuchando en `10.4.24.18`: GitLab `8081`, Mantis
+  `80` y `8080`, Sentinel `3500`, MongoDB `27017`, DocumentDB `27018` y Jaeger
+  `16687`. Este arranque fue manual, así que la UI los verá como iniciados
+  fuera de QABase.
+- Jaeger sigue devolviendo `502`: `10.5.83.150:16686` responde
+  `ECONNREFUSED`. El proxy está bien; falta el contenedor de destino.
 - MongoDB QA es el replica set **`losandesRSCert`**:
   `testqa-mongodb01/02/03.losandes.pe` = `10.5.83.84/.85/.86`; el primario es
   `mongodb02`. El proxy publica solo `10.5.83.84`, que es `mongodb01`
   (secundario). Un cliente con descubrimiento de replica set intenta ir directo
   a `10.5.83.x` y falla con `ETIMEDOUT`: hay que usar `directConnection=true`.
   Para escrituras habría que reapuntar el proxy al primario `10.5.83.85`.
-- Allowlist de `mongodb-qa`: `10.4.24.18` (Admin), `172.16.78.93` (Percy2) y
-  `192.168.1.16` (Percy). El proxy la aplica en vivo, sin reiniciar.
+- Allowlist de `mongodb-qa`: `10.4.24.18` (Admin) y `172.16.78.93`
+  (Percy2). El proxy la aplica en vivo, sin reiniciar.
+- Hyper-V (`winnat`) reservó al arrancar los rangos `26768-27067`, que
+  incluyen 27017 y 27018: cualquier bind fallaba con `EACCES`. Se liberó con
+  `net stop winnat`, se arrancaron los dos proxies y se volvió a iniciar
+  `winnat`; la reserva quedó fuera de esos puertos. Sin ese paso, MongoDB y
+  DocumentDB no pueden escuchar aunque se ejecute como administrador.
 - Causa final del fallo de conexión: era la **contraseña**, no la red. `jmaron`
   existe en `admin` (SCRAM-SHA-256 y SCRAM-SHA-1); con la contraseña vigente y
   `directConnection=true` la sesión entra. El `ETIMEDOUT 10.5.83.84` era el
@@ -62,13 +75,15 @@ JaegerPayment2 por reverse proxy HTTP.
 
 ## Pendiente
 
-- Reiniciar la PC y confirmar en `data/logs/qabase.log` el arranque por
-  disparador de sistema (el camino SYSTEM ya se probó a mano).
-- Arrancar los proxies desde la UI y comprobar `http://10.4.24.18:16687/`.
-- Probar MongoDB y DocumentDB con Compass desde `10.4.24.18` con un usuario de
-  solo lectura; ampliar la allowlist con las IPs del equipo QA y poner nombres
-  de responsable.
-- Rotar las credenciales de administrador que se compartieron fuera del repo.
+- Levantar el contenedor de Jaeger en `10.5.83.150:16686`; el proxy `16687`
+  ya está listo y sirve en cuanto el destino responda.
+- Rotar la contraseña de `jmaron`, que se compartió fuera del repo.
+- Si tras un reinicio `winnat` vuelve a reservar 27017/27018, definir una
+  solución permanente: fijar el rango dinámico TCP en `49152-65535` o agregar
+  una exclusión que no toque los puertos de los proxies.
+- Decidir si se implementa el arranque automático de proxies dentro de la app
+  (columna y migración) o se mantienen manuales desde la pantalla Proxies.
+- Integrar `feat/proxy-jaeger-payment2` a `main` cuando se autorice.
 - No volver a arrancar el antiguo `runner.js` de Mantis mientras QABase gestione
   el servicio.
 

@@ -138,3 +138,4 @@ Solo lectura. QABase **no** llama a la web institucional: el VPS no la alcanza. 
 - `proxy_settings.host` es la interfaz de enlace: QABase la pasa como `BIND_HOST`; cambiarla exige reiniciar los servicios.
 - La inspección de puertos usa `netstat -ano`; no vuelvas a `Get-NetTCPConnection`/`Get-CimInstance` en el camino caliente: añaden ~3 s por carga.
 - Los proxies TCP usan allowlist por servicio en `proxy_allowlist` (`cidr` + `label`); vacía deniega todo. Al proxy solo se le envían los CIDR en `data/proxies/<slug>.allowlist.json`; nunca guardes credenciales.
+- Hyper-V (`winnat`) puede reservar al arrancar rangos que incluyen 27017/27018; el bind falla con `EACCES` aunque haya permisos. Liberar con `net stop winnat`, arrancar los proxies y `net start winnat`.

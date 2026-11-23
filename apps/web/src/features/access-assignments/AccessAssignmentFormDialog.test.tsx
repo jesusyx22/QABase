@@ -293,11 +293,12 @@ describe('AccessAssignmentFormDialog', () => {
   it('edita asignación con versión y permite cambiar QA y fecha', async () => {
     const onSaved = vi.fn()
     const onOpenChange = vi.fn()
+    const extendedExpiry = addDaysToDateOnly(peruToday(), 45)
 
     updateAssignmentMock.mockResolvedValue({
       ...sampleAssignment,
       person: samplePeople[1]!,
-      expiresOn: '2026-12-15',
+      expiresOn: extendedExpiry,
       version: 4,
     })
 
@@ -325,9 +326,9 @@ describe('AccessAssignmentFormDialog', () => {
     fireEvent.pointerUp(personOption)
     fireEvent.click(personOption)
 
-    // Cambiar fecha a '2026-12-15' (posterior a 2026-12-01, sin warning)
+    // Cambiar fecha a una posterior a la actual, sin warning
     const dateInput = screen.getByLabelText(/fecha de vencimiento/i)
-    fireEvent.change(dateInput, { target: { value: '2026-12-15' } })
+    fireEvent.change(dateInput, { target: { value: extendedExpiry } })
 
     fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }))
 
@@ -335,7 +336,7 @@ describe('AccessAssignmentFormDialog', () => {
       expect(updateAssignmentMock).toHaveBeenCalledWith(50, {
         personId: 20,
         accessId: 101,
-        expiresOn: '2026-12-15',
+        expiresOn: extendedExpiry,
         version: 3,
       })
     })
@@ -347,10 +348,12 @@ describe('AccessAssignmentFormDialog', () => {
   it('pide confirmación en el mismo diálogo si la nueva fecha acorta el vencimiento', async () => {
     const onSaved = vi.fn()
     const onOpenChange = vi.fn()
+    const currentExpiry = addDaysToDateOnly(peruToday(), 40)
+    const shortenedExpiry = addDaysToDateOnly(peruToday(), 10)
 
     updateAssignmentMock.mockResolvedValue({
       ...sampleAssignment,
-      expiresOn: '2026-11-15',
+      expiresOn: shortenedExpiry,
       version: 4,
     })
 
@@ -358,7 +361,7 @@ describe('AccessAssignmentFormDialog', () => {
       <AccessAssignmentFormDialog
         mode="edit"
         person={samplePerson}
-        assignment={sampleAssignment} // expiresOn: 2026-12-01
+        assignment={{ ...sampleAssignment, expiresOn: currentExpiry }}
         open
         onOpenChange={onOpenChange}
         onSaved={onSaved}
@@ -367,9 +370,9 @@ describe('AccessAssignmentFormDialog', () => {
 
     await screen.findByRole('heading', { name: 'Editar asignación' })
 
-    // Acortar fecha a 2026-11-15 (anterior a 2026-12-01)
+    // Acortar la fecha a una anterior al vencimiento actual
     const dateInput = screen.getByLabelText(/fecha de vencimiento/i)
-    fireEvent.change(dateInput, { target: { value: '2026-11-15' } })
+    fireEvent.change(dateInput, { target: { value: shortenedExpiry } })
 
     fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }))
 
@@ -385,7 +388,7 @@ describe('AccessAssignmentFormDialog', () => {
       expect(updateAssignmentMock).toHaveBeenCalledWith(50, {
         personId: 10,
         accessId: 101,
-        expiresOn: '2026-11-15',
+        expiresOn: shortenedExpiry,
         version: 3,
       })
     })
