@@ -117,7 +117,8 @@ function Get-NewestSource {
     Select-Object -First 1
 }
 
-Invoke-LogRotation -File $logFileWrite-QabaseLog "Arranque solicitado (raiz=$rootPath puerto=$Port)."
+Invoke-LogRotation -File $logFile
+Write-QabaseLog "Arranque solicitado (raiz=$rootPath puerto=$Port)."
 
 if (-not (Test-Path -LiteralPath $entryPoint)) {
   Write-QabaseLog "ERROR falta el build del API: $entryPoint. Ejecuta npm run build."

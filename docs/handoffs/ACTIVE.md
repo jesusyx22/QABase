@@ -1,9 +1,8 @@
 # Handoff de QABase
 
-- **Actualizado:** 2026-11-30 23:35 UTC (18:35 en Perú)
-- **Rama:** `feat/proxy-jaeger-payment2`
-- **Último commit:** `fd94599`
-- **`main`:** `e7503d5`, ancestro de `HEAD`; la rama se puede integrar por fast-forward.
+- **Actualizado:** 2026-11-30 23:41 UTC (18:41 en Perú)
+- **Ramas troncales:** `main`, `cert`, `dev` (alineadas en el mismo corte)
+- **Integrado en `main`:** `feat/proxy-jaeger-payment2` y `docs/skill-new-project` (las ramas de trabajo anteriores fueron limpiadas)
 - **Handoff anterior:** `docs/handoffs/2026-11-23-arranque-proxies.md`
 
 Este documento describe el sistema completo, su estado real al cierre de esta
@@ -414,40 +413,29 @@ calculan bajo demanda; la UI refresca cada 10 s mientras la página está visibl
 
 ## 12. Problemas conocidos y deuda técnica
 
-1. **Bug en el lanzador.** `scripts/windows/start-qabase.ps1` línea 120 tiene dos
-   sentencias pegadas:
-   `Invoke-LogRotation -File $logFileWrite-QabaseLog "Arranque solicitado..."`.
-   Debe ser:
-   ```powershell
-   Invoke-LogRotation -File $logFile
-   Write-QabaseLog "Arranque solicitado (raiz=$rootPath puerto=$Port)."
-   ```
-   Efecto actual: no se escribe la línea de arranque ni se rota `qabase.log`
-   desde esa llamada. El resto del lanzador y el vigilante funcionan; la rotación
-   de `qabase-app.log` sí ocurre.
-2. **Documentación desalineada con la implementación.**
+1. **Documentación desalineada con la implementación.**
    - El documento de negocio habla de 10 permisos; la base y el código tienen 15.
    - Describe el reporte rápido de Mesa de Ayuda, que el ADR 0005 eliminó.
    - `mesa.crear` sigue existiendo sin ruta que lo use.
-3. **Sin respaldos automáticos.** La aplicación no crea ni restaura copias. La
+2. **Sin respaldos automáticos.** La aplicación no crea ni restaura copias. La
    protección de `data/qabase.sqlite` es externa. Para copiarla con seguridad,
    detener la API y usar `.backup` de SQLite o `Connection.backup()`; copiar solo
    el `.sqlite` con un `-wal` activo pierde transacciones confirmadas.
-4. **Un solo proceso escritor.** SQLite en WAL y `node:sqlite` no están pensados
+3. **Un solo proceso escritor.** SQLite en WAL y `node:sqlite` no están pensados
    para escritura concurrente distribuida. No arrancar dos instancias de QABase.
-5. **El login no sobrevive al cierre del navegador** y la sesión dura 8 horas.
+4. **El login no sobrevive al cierre del navegador** y la sesión dura 8 horas.
    Es una decisión, no un defecto.
-6. **El bloqueo de intentos se pierde al reiniciar.** Vive en memoria.
-7. **La contraseña de `jmaron` se compartió fuera del repositorio.** Rotarla y
+5. **El bloqueo de intentos se pierde al reiniciar.** Vive en memoria.
+6. **La contraseña de `jmaron` se compartió fuera del repositorio.** Rotarla y
    pasarla por un canal privado. QABase no la guarda.
-8. **Los proxies arrancados fuera de QABase** aparecen como activos externos.
+7. **Los proxies arrancados fuera de QABase** aparecen como activos externos.
    Detenerlos pide confirmación; no es un error de estado.
-9. **Tests dependientes del reloj.** Se corrigió
+8. **Tests dependientes del reloj.** Se corrigió
    `AccessAssignmentFormDialog.test.tsx` para calcular fechas con
    `peruToday()` y `addDaysToDateOnly()`. Revisar si quedan fechas fijas en otros
    tests antes de que caduquen.
-10. **El inventario de firewall real no se versiona.** Vive en `data/imports/`,
-    ignorado por Git, para no exponer direcciones internas.
+9. **El inventario de firewall real no se versiona.** Vive en `data/imports/`,
+   ignorado por Git, para no exponer direcciones internas.
 
 ## 13. Pendientes priorizados
 
@@ -456,22 +444,19 @@ calculan bajo demanda; la UI refresca cada 10 s mientras la página está visibl
    `start winnat`.
 2. Levantar el contenedor de Jaeger en `10.5.83.150:16686`; el proxy `16687`
    ya está listo.
-3. Integrar `feat/proxy-jaeger-payment2` a `main` cuando se autorice. Es
-   fast-forward sobre `e7503d5`.
-4. Corregir el bug de la línea 120 del lanzador.
-5. Decidir si se implementa el arranque automático de proxies dentro de la app
+3. Decidir si se implementa el arranque automático de proxies dentro de la app
    (columna + migración) o se mantienen manuales.
-6. Rotar la contraseña de `jmaron`.
-7. Si se quiere una solución permanente a las reservas de `winnat`, fijar el
+4. Rotar la contraseña de `jmaron`.
+5. Si se quiere una solución permanente a las reservas de `winnat`, fijar el
    rango dinámico TCP en `49152-65535` o definir exclusiones que no toquen los
    puertos de los proxies. Requiere elevación y es un cambio de configuración
    del sistema.
-8. Actualizar el documento de negocio para que refleje los 15 permisos, la
+6. Actualizar el documento de negocio para que refleje los 15 permisos, la
    ausencia de reporte rápido y el estado real de `mesa.crear`.
 
 ## 14. Verificación ejecutada
 
-`npm run verify` ejecutado el 2026-11-30 a las 23:34 UTC:
+`npm run verify` ejecutado tras integrar en `main` y corregir el lanzador:
 
 - `typecheck`: OK
 - `lint`: OK
@@ -479,17 +464,12 @@ calculan bajo demanda; la UI refresca cada 10 s mientras la página está visibl
 - `build`: OK
 - código de salida: 0
 
-Estado del sistema al escribir este handoff:
+`scripts/windows/start-qabase.ps1` corregido y ejecutado (`exit=0`):
 
 ```text
-GET http://127.0.0.1:3000/api/health
-{"status":"ok"}
-
-netstat -ano | findstr LISTENING
-TCP 127.0.0.1:3000 LISTENING 5552
+2026-11-30 23:40:13 Arranque solicitado (raiz=D:\Deploy\QABase puerto=3000).
+2026-11-30 23:40:14 OK QABase ya respondia en http://127.0.0.1:3000/api/health; no se inicia otro proceso.
 ```
-
-Los proxies no estaban escuchando en ese momento; el detalle está en la sección 2.
 
 ## 15. Archivos clave
 
@@ -511,7 +491,6 @@ Los proxies no estaban escuchando en ese momento; el detalle está en la secció
 
 ## 16. Siguiente paso recomendado
 
-Arrancar los proxies desde QABase y comprobar el estado de cada uno. Después,
-corregir el bug del lanzador y decidir la integración a `main`. No hace falta
-tocar código para operar el sistema; el handoff deja el estado y las decisiones
-para que el siguiente agente elija el corte.
+Arrancar los proxies desde QABase y comprobar el estado de cada uno. El
+repositorio queda integrado en `main` y alineado con las tres ramas troncales
+(`dev`, `cert` y `main`).
