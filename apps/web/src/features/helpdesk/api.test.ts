@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { requestSyncStatus, requestTicket, requestTickets } from './api'
+import {
+  requestHelpdeskSync,
+  requestSyncStatus,
+  requestTicket,
+  requestTickets,
+  requestUpdateHelpdeskSyncSettings,
+} from './api'
 
 function mockFetch(body: unknown) {
   const fetchMock = vi.fn<
@@ -57,5 +63,28 @@ describe('helpdesk api', () => {
 
     const [url] = fetchMock.mock.calls[0]!
     expect(url).toBe('/api/helpdesk/sync-status')
+  })
+
+  it('dispara la sincronización manual por POST', async () => {
+    const fetchMock = mockFetch({ created: 1, updated: 0, rejected: [] })
+
+    await requestHelpdeskSync()
+
+    const [url, init] = fetchMock.mock.calls[0]!
+    expect(url).toBe('/api/helpdesk/sync')
+    expect(init?.method).toBe('POST')
+  })
+
+  it('actualiza la configuración de auto-sync por PATCH', async () => {
+    const fetchMock = mockFetch({ autoSyncEnabled: false, intervalMinutes: 30 })
+
+    await requestUpdateHelpdeskSyncSettings({
+      autoSyncEnabled: false,
+      intervalMinutes: 30,
+    })
+
+    const [url, init] = fetchMock.mock.calls[0]!
+    expect(url).toBe('/api/helpdesk/sync-settings')
+    expect(init?.method).toBe('PATCH')
   })
 })

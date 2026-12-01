@@ -6,6 +6,7 @@
  */
 
 export * from './access-assignments'
+export * from './helpdesk'
 export * from './permissions'
 export type * from './proxies'
 export * from './session'

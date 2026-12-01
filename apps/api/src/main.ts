@@ -50,6 +50,9 @@ const app = await buildServer({
   allowedOrigins: allowedOriginsForPort(config.port),
   proxiesPath: join(config.rootDir, 'scripts', 'proxies'),
   proxyLogsPath: join(config.rootDir, 'data', 'logs'),
+  helpdeskRootDir: config.rootDir,
+  helpdeskAttachmentsDir: join(config.rootDir, 'data', 'helpdesk-attachments'),
+  enableHelpdeskScheduler: true,
 })
 
 const shutdown = async () => {

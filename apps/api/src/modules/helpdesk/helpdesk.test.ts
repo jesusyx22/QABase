@@ -120,6 +120,10 @@ describe('ingesta desde el agente local', () => {
       createdCount: 1,
       updatedCount: 0,
       rejectedCount: 0,
+      autoSyncEnabled: true,
+      intervalMinutes: 15,
+      authBlocked: false,
+      configured: false,
     })
 
     db.close()
@@ -216,6 +220,266 @@ describe('búsqueda y presentación', () => {
     const db = createTestDatabase()
 
     expect(() => attachmentDownload(db, 999)).toThrow(/anexo/)
+
+    db.close()
+  })
+})
+
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import {
+  createItopClient,
+  extractTicketsFromCsv,
+  extractTicketsFromHtml,
+  extractTicketsFromJson,
+  ItopAuthError,
+} from './itop-client'
+import { createHelpdeskScheduler } from './scheduler'
+import { createHelpdeskSyncCoordinator } from './sync'
+import type { HelpdeskClientConfig } from './config'
+
+function clientConfig(overrides: Partial<HelpdeskClientConfig> = {}): HelpdeskClientConfig {
+  return {
+    url: 'https://mesadeayuda.cajalosandes.pe/pages/UI.php',
+    user: 'antony',
+    password: 'secret',
+    requester: 'Jesus Arratia',
+    ticketsUrl: '',
+    usernameField: '',
+    passwordField: '',
+    maxPages: 3,
+    configured: true,
+    ...overrides,
+  }
+}
+
+describe('extractores de Combodo iTop', () => {
+  it('extrae requerimientos R-* desde tabla HTML filtrando por Reportado por', () => {
+    const html = `
+      <table>
+        <thead>
+          <tr>
+            <th>Requerimiento</th>
+            <th>Asunto</th>
+            <th>Organización</th>
+            <th>Reportado por</th>
+            <th>Fecha de Inicio</th>
+            <th>Estatus</th>
+            <th>Analista</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><a href="/pages/UI.php?operation=details&class=UserRequest&id=10">R-00101</a></td>
+            <td>Acceso a BD QA</td>
+            <td>QA</td>
+            <td>Jesus Arratia</td>
+            <td>30/11/2026</td>
+            <td>Asignado</td>
+            <td>JORGE</td>
+          </tr>
+          <tr>
+            <td><a href="/pages/UI.php?operation=details&class=UserRequest&id=11">R-00102</a></td>
+            <td>Otro usuario</td>
+            <td>QA</td>
+            <td>Maria Perez</td>
+            <td>30/11/2026</td>
+            <td>Nuevo</td>
+            <td>ANA</td>
+          </tr>
+          <tr>
+            <td>I-00999</td>
+            <td>Incidente ignorado</td>
+            <td>QA</td>
+            <td>Jesus Arratia</td>
+            <td>30/11/2026</td>
+            <td>Nuevo</td>
+            <td>ANA</td>
+          </tr>
+        </tbody>
+      </table>
+    `
+    const tickets = extractTicketsFromHtml(html, 'Jesus Arratia')
+    expect(tickets).toHaveLength(1)
+    expect(tickets[0]).toMatchObject({
+      reference: 'R-00101',
+      subject: 'Acceso a BD QA',
+      requester: 'Jesus Arratia',
+      reportedAt: '2026-11-30',
+      status: 'Asignado',
+      analyst: 'JORGE',
+    })
+  })
+
+  it('extrae requerimientos R-* desde JSON y CSV de export-v2', () => {
+    const fromJson = extractTicketsFromJson(
+      {
+        code: 0,
+        objects: {
+          'UserRequest::50': {
+            key: '50',
+            fields: {
+              ref: 'R-00050',
+              title: 'Permisos GitLab',
+              status: 'resolved',
+              description: 'Detalle del ticket',
+              caller_id_friendlyname: 'Jesus Arratia',
+              org_id_friendlyname: 'Los Andes',
+              team_id_friendlyname: 'TI',
+              agent_id_friendlyname: 'Carlos',
+              start_date: '2026-11-28 10:15:00',
+            },
+          },
+        },
+      },
+      'jesus arratia',
+    )
+    expect(fromJson).toHaveLength(1)
+    expect(fromJson[0]).toMatchObject({
+      reference: 'R-00050',
+      subject: 'Permisos GitLab',
+      reportedAt: '2026-11-28',
+    })
+
+    const csv = [
+      'Requerimiento;Asunto;Reportado por;Estatus;Fecha de Inicio',
+      'R-00051;"Revisión, logs";Jesus Arratia;Nuevo;2026-11-29',
+    ].join('\n')
+    const fromCsv = extractTicketsFromCsv(csv, 'Jesus Arratia')
+    expect(fromCsv).toHaveLength(1)
+    expect(fromCsv[0]).toMatchObject({
+      reference: 'R-00051',
+      subject: 'Revisión, logs',
+      reportedAt: '2026-11-29',
+    })
+  })
+})
+
+describe('cliente iTop, coordinador y scheduler', () => {
+  it('inicia sesión, descarga detalle + adjuntos y los guarda localmente', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'qabase-helpdesk-att-'))
+    const db = createTestDatabase()
+
+    const fetchMock: typeof fetch = async (input, init) => {
+      const url = String(input)
+      if (url.endsWith('/pages/UI.php') && (!init?.method || init.method === 'GET')) {
+        return new Response(
+          '<form action="/pages/UI.php" method="post"><input name="auth_user" type="text"><input name="auth_pwd" type="password"></form>',
+          {
+            status: 200,
+            headers: {
+              'content-type': 'text/html',
+              'set-cookie': 'PHPSESSID=abc123; Path=/',
+            },
+          },
+        )
+      }
+      if (url.endsWith('/pages/UI.php') && init?.method === 'POST') {
+        return new Response('<div>!Hola JESUS!</div>', {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        })
+      }
+      if (url.includes('export-v2.php') && url.includes('format=json')) {
+        return new Response(
+          JSON.stringify({
+            code: 0,
+            objects: {
+              'UserRequest::77': {
+                key: '77',
+                fields: {
+                  ref: 'R-00077',
+                  title: 'Despliegue QA',
+                  status: 'assigned',
+                  caller_id_friendlyname: 'Jesus Arratia',
+                  start_date: '2026-11-30',
+                },
+              },
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      }
+      if (url.includes('operation=details&class=UserRequest&id=77')) {
+        return new Response(
+          `<div data-attribute-code="description">Necesito acceso</div>
+           <a href="/pages/ajax.document.php?operation=download_document&class=Attachment&id=501">evidencia.png</a>`,
+          { status: 200, headers: { 'content-type': 'text/html' } },
+        )
+      }
+      if (url.includes('ajax.document.php') && url.includes('id=501')) {
+        return new Response(Uint8Array.from([137, 80, 78, 71]), {
+          status: 200,
+          headers: { 'content-type': 'image/png' },
+        })
+      }
+      return new Response('Not found', { status: 404 })
+    }
+
+    const coordinator = createHelpdeskSyncCoordinator({
+      db,
+      clock: () => now,
+      getConfig: () => clientConfig(),
+      attachmentsDir: dir,
+      createClient: (cfg) => createItopClient(cfg, fetchMock),
+    })
+
+    const result = await coordinator.runSync({
+      manual: true,
+    })
+
+    expect(result?.created).toBe(1)
+    const tickets = listTicketViews(db, '')
+    expect(tickets).toHaveLength(1)
+    expect(tickets[0]?.description).toBe('Necesito acceso')
+    expect(tickets[0]?.attachments).toHaveLength(1)
+    expect(tickets[0]?.attachments[0]).toMatchObject({
+      fileName: 'evidencia.png',
+      contentType: 'image/png',
+      sizeBytes: 4,
+      previewUrl: '/api/helpdesk/attachments/1/download?inline=1',
+    })
+
+    const row = attachmentDownload(db, 1)
+    expect(readFileSync(row.storagePath!)).toEqual(Buffer.from([137, 80, 78, 71]))
+
+    rmSync(dir, { recursive: true, force: true })
+    db.close()
+  })
+
+  it('activa el circuit breaker tras 1 fallo de login y bloquea auto-sync', async () => {
+    const db = createTestDatabase()
+    let calls = 0
+
+    const coordinator = createHelpdeskSyncCoordinator({
+      db,
+      clock: () => now,
+      getConfig: () => clientConfig(),
+      createClient: () => ({
+        async fetchUserRequests() {
+          calls += 1
+          throw new ItopAuthError('Credenciales inválidas')
+        },
+        clearSession() {},
+      }),
+    })
+
+    await expect(
+      coordinator.runSync({
+        manual: true,
+      }),
+    ).rejects.toThrow(/Credenciales inválidas/)
+
+    expect(calls).toBe(1)
+    expect(coordinator.getStatus().authBlocked).toBe(true)
+
+    const scheduler = createHelpdeskScheduler({
+      coordinator,
+      clock: () => new Date(now.getTime() + 60 * 60_000),
+    })
+    await scheduler.tick()
+    expect(calls).toBe(1)
 
     db.close()
   })

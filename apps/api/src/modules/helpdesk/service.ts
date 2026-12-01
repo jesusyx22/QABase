@@ -3,6 +3,7 @@ import { notFound } from '../../core/errors'
 import {
   findAttachmentById,
   findTicketById,
+  listAllAttachmentsByTicketIds,
   listAttachments,
   listTickets,
   type AttachmentRow,
@@ -22,6 +23,7 @@ export type AttachmentView = {
   contentType: string | null
   sizeBytes: number | null
   downloadUrl: string
+  previewUrl: string
 }
 
 export type TicketView = {
@@ -46,12 +48,14 @@ export function statusLabel(status: string): string {
 }
 
 function toAttachmentView(attachment: AttachmentRow): AttachmentView {
+  const downloadUrl = `/api/helpdesk/attachments/${attachment.id}/download`
   return {
     id: attachment.id,
     fileName: attachment.fileName,
     contentType: attachment.contentType,
     sizeBytes: attachment.sizeBytes,
-    downloadUrl: `/api/helpdesk/attachments/${attachment.id}/download`,
+    downloadUrl,
+    previewUrl: `${downloadUrl}?inline=1`,
   }
 }
 
@@ -81,7 +85,14 @@ export function listTicketViews(
   db: DatabaseSync,
   search: string,
 ): TicketView[] {
-  return listTickets(db, search).map((row) => toTicketView(row))
+  const rows = listTickets(db, search)
+  const attachmentsByTicket = listAllAttachmentsByTicketIds(
+    db,
+    rows.map((row) => row.id),
+  )
+  return rows.map((row) =>
+    toTicketView(row, attachmentsByTicket.get(row.id) ?? []),
+  )
 }
 
 export function getTicketView(

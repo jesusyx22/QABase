@@ -1,10 +1,16 @@
 import { createReadStream, existsSync, statSync } from 'node:fs'
+import {
+  HELPDESK_MAX_INTERVAL_MINUTES,
+  HELPDESK_MIN_INTERVAL_MINUTES,
+  type UpdateHelpdeskSyncSettingsInput,
+} from '@qabase/shared'
 import type { FastifyInstance } from 'fastify'
 import type { DatabaseSync } from 'node:sqlite'
 import type { Clock } from '../core/clock'
 import { HttpError, notFound } from '../core/errors'
 import { safeEqual } from '../core/security/session'
 import { SYNC_TOKEN_HEADER } from '../core/security/sync-token'
+import { actorFromSession } from '../modules/identity/session-actor'
 import { requirePermission } from '../plugins/auth'
 import {
   attachmentDownload,
@@ -12,8 +18,8 @@ import {
   listTicketViews,
 } from '../modules/helpdesk/service'
 import {
-  getSyncStatus,
   ingestTickets,
+  type HelpdeskSyncCoordinator,
   type IngestTicket,
 } from '../modules/helpdesk/sync'
 
@@ -30,6 +36,22 @@ const attachmentIdSchema = {
     type: 'object',
     required: ['id'],
     properties: { id: { type: 'integer', minimum: 1 } },
+  },
+} as const
+
+const syncSettingsSchema = {
+  body: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['autoSyncEnabled'],
+    properties: {
+      autoSyncEnabled: { type: 'boolean' },
+      intervalMinutes: {
+        type: 'integer',
+        minimum: HELPDESK_MIN_INTERVAL_MINUTES,
+        maximum: HELPDESK_MAX_INTERVAL_MINUTES,
+      },
+    },
   },
 } as const
 
@@ -63,9 +85,21 @@ const ingestSchema = {
   },
 } as const
 
-function requireSyncToken(request: {
-  headers: Record<string, string | string[] | undefined>
-}, expected: string): void {
+const SAFE_INLINE_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
+  'application/pdf',
+  'text/plain',
+])
+
+function requireSyncToken(
+  request: {
+    headers: Record<string, string | string[] | undefined>
+  },
+  expected: string,
+): void {
   const provided = request.headers[SYNC_TOKEN_HEADER]
   if (typeof provided !== 'string' || !safeEqual(provided, expected)) {
     throw new HttpError(
@@ -80,6 +114,7 @@ export type HelpdeskRoutesOptions = {
   db: DatabaseSync
   clock: Clock
   syncToken: string
+  coordinator: HelpdeskSyncCoordinator
 }
 
 export function registerHelpdeskRoutes(
@@ -94,8 +129,26 @@ export function registerHelpdeskRoutes(
 
   app.get('/api/helpdesk/sync-status', async (request) => {
     requirePermission(request, 'mesa.ver')
-    return getSyncStatus(options.db)
+    return options.coordinator.getStatus()
   })
+
+  app.post('/api/helpdesk/sync', async (request) => {
+    const auth = requirePermission(request, 'mesa.ver')
+    return options.coordinator.runSync({
+      manual: true,
+      actor: actorFromSession(auth),
+    })
+  })
+
+  app.patch(
+    '/api/helpdesk/sync-settings',
+    { schema: syncSettingsSchema },
+    async (request) => {
+      const auth = requirePermission(request, 'mesa.ver')
+      const body = request.body as UpdateHelpdeskSyncSettingsInput
+      return options.coordinator.updateSettings(actorFromSession(auth), body)
+    },
+  )
 
   app.get(
     '/api/helpdesk/tickets/:id',
@@ -113,6 +166,7 @@ export function registerHelpdeskRoutes(
     async (request, reply) => {
       requirePermission(request, 'mesa.ver')
       const params = request.params as { id: number }
+      const query = request.query as { inline?: string }
       const attachment = attachmentDownload(options.db, params.id)
 
       if (!attachment.storagePath || !existsSync(attachment.storagePath)) {
@@ -121,17 +175,24 @@ export function registerHelpdeskRoutes(
 
       const stats = statSync(attachment.storagePath)
       const fileName = attachment.fileName.replace(/["\\\r\n]/g, '_')
+      const contentType =
+        attachment.contentType ?? 'application/octet-stream'
+      const disposition =
+        query.inline === '1' && SAFE_INLINE_TYPES.has(contentType.toLowerCase())
+          ? 'inline'
+          : 'attachment'
 
       reply
-        .header('Content-Type', attachment.contentType ?? 'application/octet-stream')
+        .header('Content-Type', contentType)
         .header('Content-Length', String(stats.size))
-        .header('Content-Disposition', `attachment; filename="${fileName}"`)
+        .header('X-Content-Type-Options', 'nosniff')
+        .header('Content-Disposition', `${disposition}; filename="${fileName}"`)
 
       return reply.send(createReadStream(attachment.storagePath))
     },
   )
 
-  // Ingesta de solo lectura desde el agente local. No crea tickets remotos.
+  // Ingesta de solo lectura para agentes externos. No crea tickets remotos.
   app.post(
     '/api/helpdesk/ingest',
     { schema: ingestSchema },

@@ -1,6 +1,38 @@
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join, resolve, sep } from 'node:path'
+import {
+  DEFAULT_HELPDESK_INTERVAL_MINUTES,
+  HELPDESK_MAX_INTERVAL_MINUTES,
+  HELPDESK_MIN_INTERVAL_MINUTES,
+  type HelpdeskSyncResult,
+  type HelpdeskSyncStatus,
+  type UpdateHelpdeskSyncSettingsInput,
+} from '@qabase/shared'
 import type { DatabaseSync } from 'node:sqlite'
+import { insertAuditEvent } from '../../core/audit'
+import type { Clock } from '../../core/clock'
+import { conflict, invalidInput } from '../../core/errors'
 import { inTransaction } from '../../core/transaction'
-import { ticketExists, upsertTicket } from './repository'
+import type { Actor } from '../identity/actor'
+import type { HelpdeskClientConfig } from './config'
+import {
+  ItopAuthError,
+  createItopClient,
+  type FetchedAttachment,
+  type FetchedTicket,
+  type ItopClient,
+} from './itop-client'
+import {
+  findTicketIdByReference,
+  getSyncStateRow,
+  markSyncError,
+  markSyncStarted,
+  markSyncSuccess,
+  ticketExists,
+  updateSyncSettingsRow,
+  upsertAttachment,
+  upsertTicket,
+} from './repository'
 
 export type IngestTicket = {
   reference: string
@@ -14,15 +46,7 @@ export type IngestTicket = {
   reportedAt?: string | null
 }
 
-export type SyncStatus = {
-  status: 'never' | 'success' | 'error'
-  lastStartedAt: string | null
-  lastFinishedAt: string | null
-  message: string | null
-  createdCount: number
-  updatedCount: number
-  rejectedCount: number
-}
+export type SyncStatus = HelpdeskSyncStatus
 
 export type IngestResult = {
   created: number
@@ -83,10 +107,7 @@ function parseReportedAt(value: string | null | undefined, now: Date): string {
   return parsed.toISOString()
 }
 
-function parseTicket(
-  ticket: IngestTicket,
-  now: Date,
-): ParsedTicket {
+function parseTicket(ticket: IngestTicket, now: Date): ParsedTicket {
   const reference = ticket.reference.trim()
   if (!/^R-\d+$/.test(reference)) {
     throw new Error('referencia inválida; se espera R- seguido de números.')
@@ -120,56 +141,71 @@ function parseTicket(
   }
 }
 
-export function getSyncStatus(db: DatabaseSync): SyncStatus {
-  const row = db
-    .prepare(
-      `SELECT status, last_started_at AS lastStartedAt,
-              last_finished_at AS lastFinishedAt, message,
-              created_count AS createdCount, updated_count AS updatedCount,
-              rejected_count AS rejectedCount
-         FROM helpdesk_sync_state WHERE id = 1`,
-    )
-    .get() as SyncStatus | undefined
+export function getSyncStatus(
+  db: DatabaseSync,
+  configured = false,
+): HelpdeskSyncStatus {
+  return {
+    ...getSyncStateRow(db),
+    configured,
+  }
+}
 
-  return (
-    row ?? {
-      status: 'never',
-      lastStartedAt: null,
-      lastFinishedAt: null,
-      message: null,
-      createdCount: 0,
-      updatedCount: 0,
-      rejectedCount: 0,
-    }
-  )
+function safeAttachmentStoragePath(
+  attachmentsDir: string,
+  reference: string,
+  attachment: FetchedAttachment,
+): string {
+  const safeRef = reference.replace(/[^A-Za-z0-9_-]/g, '_')
+  const safeSource = attachment.sourceId.replace(/[^A-Za-z0-9_-]/g, '_')
+  const safeName = attachment.fileName
+    .replace(/[^A-Za-z0-9._-]/g, '_')
+    .slice(0, 120)
+  const baseDir = resolve(attachmentsDir)
+  const targetDir = resolve(join(baseDir, safeRef))
+  const targetFile = resolve(join(targetDir, `${safeSource}-${safeName}`))
+  if (!targetFile.startsWith(`${baseDir}${sep}`)) {
+    throw new Error('Ruta de adjunto inválida.')
+  }
+  mkdirSync(targetDir, { recursive: true })
+  writeFileSync(targetFile, attachment.bytes)
+  return targetFile
 }
 
 /**
- * Ingesta de solo lectura desde el agente local. Nunca crea tickets en el
- * sistema institucional; solo actualiza la copia local.
+ * Ingesta de solo lectura. Nunca crea tickets en el sistema institucional;
+ * solo actualiza la copia local.
  */
 export function ingestTickets(
   db: DatabaseSync,
-  tickets: IngestTicket[],
+  tickets: Array<IngestTicket | FetchedTicket>,
   now: Date,
+  attachmentsDir?: string,
 ): IngestResult {
   const startedAt = now.toISOString()
-  db.prepare(
-    'UPDATE helpdesk_sync_state SET last_started_at = ?, message = NULL WHERE id = 1',
-  ).run(startedAt)
+  markSyncStarted(db, startedAt)
 
   const rejected: IngestResult['rejected'] = []
-  const valid: ParsedTicket[] = []
+  const valid: Array<{
+    parsed: ParsedTicket
+    attachments: FetchedAttachment[]
+  }> = []
   const seen = new Set<string>()
 
   for (let index = 0; index < tickets.length; index += 1) {
     try {
-      const ticket = parseTicket(tickets[index]!, now)
-      if (seen.has(ticket.reference)) {
+      const raw = tickets[index]!
+      const parsed = parseTicket(raw, now)
+      if (seen.has(parsed.reference)) {
         throw new Error('referencia duplicada en el lote.')
       }
-      seen.add(ticket.reference)
-      valid.push(ticket)
+      seen.add(parsed.reference)
+      valid.push({
+        parsed,
+        attachments: 'attachments' in raw && Array.isArray(raw.attachments)
+          ? raw.attachments
+          : [],
+      })
     } catch (error) {
       rejected.push({
         row: index + 1,
@@ -179,42 +215,266 @@ export function ingestTickets(
   }
 
   try {
-    const result = inTransaction(db, () => {
+    return inTransaction(db, () => {
       let created = 0
       let updated = 0
 
-      for (const ticket of valid) {
-        const existed = ticketExists(db, ticket.reference)
-        upsertTicket(db, { ...ticket, now: startedAt })
+      for (const { parsed, attachments } of valid) {
+        const existed = ticketExists(db, parsed.reference)
+        upsertTicket(db, { ...parsed, now: startedAt })
         if (existed) {
           updated += 1
         } else {
           created += 1
         }
+
+        if (attachmentsDir && attachments.length > 0) {
+          const ticketId = findTicketIdByReference(db, parsed.reference)
+          if (ticketId !== null) {
+            for (const attachment of attachments) {
+              const storagePath = safeAttachmentStoragePath(
+                attachmentsDir,
+                parsed.reference,
+                attachment,
+              )
+              upsertAttachment(db, {
+                ticketId,
+                sourceId: attachment.sourceId,
+                fileName: attachment.fileName,
+                contentType: attachment.contentType,
+                sizeBytes: attachment.bytes.byteLength,
+                storagePath,
+                now: startedAt,
+              })
+            }
+          }
+        }
       }
 
-      db.prepare(
-        `UPDATE helpdesk_sync_state
-            SET status = 'success', last_finished_at = ?, message = NULL,
-                created_count = ?, updated_count = ?, rejected_count = ?
-          WHERE id = 1`,
-      ).run(startedAt, created, updated, rejected.length)
+      markSyncSuccess(db, {
+        finishedAt: startedAt,
+        createdCount: created,
+        updatedCount: updated,
+        rejectedCount: rejected.length,
+      })
 
       return { created, updated, rejected }
     })
-
-    return result
   } catch (error) {
-    db.prepare(
-      `UPDATE helpdesk_sync_state
-          SET status = 'error', last_finished_at = ?, message = ?,
-              created_count = 0, updated_count = 0, rejected_count = ?
-        WHERE id = 1`,
-    ).run(
-      startedAt,
-      error instanceof Error ? error.message : 'Error de sincronización.',
-      rejected.length,
-    )
+    markSyncError(db, {
+      finishedAt: startedAt,
+      message: error instanceof Error ? error.message : 'Error de sincronización.',
+      rejectedCount: rejected.length,
+    })
     throw error
+  }
+}
+
+export function updateHelpdeskSyncSettings(
+  db: DatabaseSync,
+  actor: Actor,
+  input: UpdateHelpdeskSyncSettingsInput,
+  now: Date,
+): HelpdeskSyncStatus {
+  const before = getSyncStateRow(db)
+  const interval =
+    input.intervalMinutes === undefined
+      ? before.intervalMinutes || DEFAULT_HELPDESK_INTERVAL_MINUTES
+      : input.intervalMinutes
+
+  if (
+    !Number.isInteger(interval) ||
+    interval < HELPDESK_MIN_INTERVAL_MINUTES ||
+    interval > HELPDESK_MAX_INTERVAL_MINUTES
+  ) {
+    throw invalidInput(
+      `El intervalo debe estar entre ${HELPDESK_MIN_INTERVAL_MINUTES} y ${HELPDESK_MAX_INTERVAL_MINUTES} minutos.`,
+    )
+  }
+
+  return inTransaction(db, () => {
+    updateSyncSettingsRow(db, {
+      autoSyncEnabled: input.autoSyncEnabled,
+      intervalMinutes: interval,
+    })
+    const after = getSyncStateRow(db)
+    insertAuditEvent(
+      db,
+      {
+        actorAccountId: actor.id,
+        actorUsername: actor.username,
+        channel: 'app',
+        module: 'helpdesk',
+        entityType: 'helpdesk_sync_state',
+        entityId: '1',
+        action: 'helpdesk.sync_settings_updated',
+        before: {
+          autoSyncEnabled: before.autoSyncEnabled,
+          intervalMinutes: before.intervalMinutes,
+        },
+        after: {
+          autoSyncEnabled: after.autoSyncEnabled,
+          intervalMinutes: after.intervalMinutes,
+        },
+      },
+      now.toISOString(),
+    )
+    return { ...after, configured: false }
+  })
+}
+
+export type HelpdeskSyncCoordinator = {
+  getStatus(): HelpdeskSyncStatus
+  runSync(options: { manual: boolean; actor?: Actor }): Promise<HelpdeskSyncResult | null>
+  updateSettings(
+    actor: Actor,
+    input: UpdateHelpdeskSyncSettingsInput,
+  ): HelpdeskSyncStatus
+}
+
+export function createHelpdeskSyncCoordinator(options: {
+  db: DatabaseSync
+  clock: Clock
+  getConfig: () => HelpdeskClientConfig
+  attachmentsDir?: string
+  createClient?: (config: HelpdeskClientConfig) => ItopClient
+}): HelpdeskSyncCoordinator {
+  const createClient = options.createClient ?? ((cfg) => createItopClient(cfg))
+  let syncInFlight = false
+  let cachedConfigKey = ''
+  let cachedClient: ItopClient | null = null
+
+  const getClient = (config: HelpdeskClientConfig): ItopClient => {
+    const key = [
+      config.url,
+      config.user,
+      config.password,
+      config.requester,
+      config.ticketsUrl,
+      config.usernameField,
+      config.passwordField,
+      config.maxPages,
+    ].join('\0')
+    if (!cachedClient || cachedConfigKey !== key) {
+      cachedClient = createClient(config)
+      cachedConfigKey = key
+    }
+    return cachedClient
+  }
+
+  const getStatus = (): HelpdeskSyncStatus => {
+    const config = options.getConfig()
+    return getSyncStatus(options.db, config.configured)
+  }
+
+  const runSync = async ({
+    manual,
+    actor,
+  }: {
+    manual: boolean
+    actor?: Actor
+  }): Promise<HelpdeskSyncResult | null> => {
+    const config = options.getConfig()
+    if (!config.configured) {
+      if (manual) {
+        throw invalidInput(
+          'Configura HELPDESK_USER y HELPDESK_PASSWORD en data/helpdesk.env antes de sincronizar.',
+        )
+      }
+      return null
+    }
+
+    const currentState = getSyncStateRow(options.db)
+    if (!manual && (!currentState.autoSyncEnabled || currentState.authBlocked)) {
+      return null
+    }
+
+    if (syncInFlight) {
+      if (manual) {
+        throw conflict('Ya hay una sincronización en curso.')
+      }
+      return null
+    }
+
+    syncInFlight = true
+    const startedAt = options.clock()
+    markSyncStarted(options.db, startedAt.toISOString())
+
+    try {
+      const client = getClient(config)
+      if (manual && currentState.authBlocked) {
+        client.clearSession()
+      }
+      const tickets = await client.fetchUserRequests()
+      const finishedAt = options.clock()
+      const result = ingestTickets(
+        options.db,
+        tickets,
+        finishedAt,
+        options.attachmentsDir,
+      )
+
+      if (actor) {
+        insertAuditEvent(
+          options.db,
+          {
+            actorAccountId: actor.id,
+            actorUsername: actor.username,
+            channel: 'app',
+            module: 'helpdesk',
+            entityType: 'helpdesk_sync_state',
+            entityId: '1',
+            action: 'helpdesk.sync_executed',
+            after: {
+              created: result.created,
+              updated: result.updated,
+              rejected: result.rejected.length,
+            },
+          },
+          finishedAt.toISOString(),
+        )
+      }
+
+      return {
+        ...result,
+        syncStatus: getSyncStatus(options.db, config.configured),
+      }
+    } catch (error) {
+      const finishedAt = options.clock()
+      const message =
+        error instanceof Error ? error.message : 'No se pudo sincronizar con Mesa de Ayuda.'
+      const isAuthFailure = error instanceof ItopAuthError
+
+      markSyncError(options.db, {
+        finishedAt: finishedAt.toISOString(),
+        message,
+        rejectedCount: 0,
+        authBlocked: isAuthFailure ? true : undefined,
+      })
+
+      if (manual) {
+        throw conflict(message)
+      }
+      return null
+    } finally {
+      syncInFlight = false
+    }
+  }
+
+  return {
+    getStatus,
+    runSync,
+    updateSettings: (actor, input) => {
+      const status = updateHelpdeskSyncSettings(
+        options.db,
+        actor,
+        input,
+        options.clock(),
+      )
+      return {
+        ...status,
+        configured: options.getConfig().configured,
+      }
+    },
   }
 }

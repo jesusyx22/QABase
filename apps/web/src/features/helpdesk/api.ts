@@ -1,38 +1,18 @@
+import type {
+  HelpdeskAttachment,
+  HelpdeskSyncResult,
+  HelpdeskSyncStatus,
+  HelpdeskTicket,
+  UpdateHelpdeskSyncSettingsInput,
+} from '@qabase/shared'
 import { apiFetch } from '@/lib/api'
 
-export type HelpdeskAttachment = {
-  id: number
-  fileName: string
-  contentType: string | null
-  sizeBytes: number | null
-  downloadUrl: string
-}
-
-export type HelpdeskTicket = {
-  id: number
-  reference: string
-  subject: string
-  description: string | null
-  status: string
-  statusLabel: string
-  requester: string | null
-  organization: string | null
-  team: string | null
-  analyst: string | null
-  reportedAt: string | null
-  createdAt: string
-  lastSyncedAt: string
-  attachments: HelpdeskAttachment[]
-}
-
-export type HelpdeskSyncStatus = {
-  status: 'never' | 'success' | 'error'
-  lastStartedAt: string | null
-  lastFinishedAt: string | null
-  message: string | null
-  createdCount: number
-  updatedCount: number
-  rejectedCount: number
+export type {
+  HelpdeskAttachment,
+  HelpdeskSyncResult,
+  HelpdeskSyncStatus,
+  HelpdeskTicket,
+  UpdateHelpdeskSyncSettingsInput,
 }
 
 export function requestTickets(search: string): Promise<HelpdeskTicket[]> {
@@ -54,4 +34,19 @@ export function requestTicket(ticketId: number): Promise<HelpdeskTicket> {
 
 export function requestSyncStatus(): Promise<HelpdeskSyncStatus> {
   return apiFetch<HelpdeskSyncStatus>('/api/helpdesk/sync-status')
+}
+
+export function requestHelpdeskSync(): Promise<HelpdeskSyncResult> {
+  return apiFetch<HelpdeskSyncResult>('/api/helpdesk/sync', {
+    method: 'POST',
+  })
+}
+
+export function requestUpdateHelpdeskSyncSettings(
+  input: UpdateHelpdeskSyncSettingsInput,
+): Promise<HelpdeskSyncStatus> {
+  return apiFetch<HelpdeskSyncStatus>('/api/helpdesk/sync-settings', {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  })
 }

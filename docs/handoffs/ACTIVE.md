@@ -1,8 +1,8 @@
 # Handoff de QABase
 
-- **Actualizado:** 2026-11-30 23:41 UTC (18:41 en Perú)
-- **Ramas troncales:** `main`, `cert`, `dev` (alineadas en el mismo corte)
-- **Integrado en `main`:** `feat/proxy-jaeger-payment2` y `docs/skill-new-project` (las ramas de trabajo anteriores fueron limpiadas)
+- **Actualizado:** 2026-12-01 00:05 UTC (2026-11-30 19:05 en Perú)
+- **Rama actual:** `dev` (sincronización directa de Mesa de Ayuda)
+- **Ramas troncales:** `main`, `cert`, `dev`
 - **Handoff anterior:** `docs/handoffs/2026-11-23-arranque-proxies.md`
 
 Este documento describe el sistema completo, su estado real al cierre de esta
@@ -456,11 +456,13 @@ calculan bajo demanda; la UI refresca cada 10 s mientras la página está visibl
 
 ## 14. Verificación ejecutada
 
-`npm run verify` ejecutado tras integrar en `main` y corregir el lanzador:
+`npm run verify` ejecutado en `dev` (2026-12-01 00:04 UTC) tras implementar la
+sincronización directa de Mesa de Ayuda (`R-*`, adjuntos inline/descarga, botón
+"Sincronizar ahora", auto-sync y circuit breaker, ADR 0016 y migración `013`):
 
 - `typecheck`: OK
 - `lint`: OK
-- `test`: 45 archivos, 350 pruebas, todas pasaron
+- `test`: 46 archivos, 360 pruebas, todas pasaron
 - `build`: OK
 - código de salida: 0
 
@@ -491,6 +493,7 @@ calculan bajo demanda; la UI refresca cada 10 s mientras la página está visibl
 
 ## 16. Siguiente paso recomendado
 
-Arrancar los proxies desde QABase y comprobar el estado de cada uno. El
-repositorio queda integrado en `main` y alineado con las tres ramas troncales
-(`dev`, `cert` y `main`).
+En `dev`: crear `data/helpdesk.env` a partir de
+`scripts/helpdesk-agent/helpdesk.env.example` con las credenciales de iTop y
+`HELPDESK_REQUESTER`, reiniciar QABase para aplicar la migración `013` y el
+nuevo build, y probar el botón **Sincronizar ahora** en Mesa de Ayuda.

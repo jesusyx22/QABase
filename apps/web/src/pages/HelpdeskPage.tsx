@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { Paperclip, Pause, Play, RefreshCw } from 'lucide-react'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -11,6 +12,13 @@ import {
 } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
   Table,
@@ -22,16 +30,34 @@ import {
 } from '@/components/ui/table'
 import { errorMessage, formatDate, formatDateTimeUtc } from '@/lib/format'
 import {
+  requestHelpdeskSync,
   requestSyncStatus,
   requestTickets,
+  requestUpdateHelpdeskSyncSettings,
   type HelpdeskSyncStatus,
   type HelpdeskTicket,
 } from '@/features/helpdesk/api'
 import { TicketDetailDialog } from '@/features/helpdesk/TicketDetailDialog'
 
+const INTERVAL_OPTIONS = [
+  { value: '5', label: 'Cada 5 min' },
+  { value: '15', label: 'Cada 15 min' },
+  { value: '30', label: 'Cada 30 min' },
+  { value: '60', label: 'Cada 60 min' },
+]
+
 function syncLabel(status: HelpdeskSyncStatus | null): string {
-  if (!status || status.status === 'never') {
-    return 'Todavía no se ha ejecutado el agente local.'
+  if (!status) {
+    return 'Consultando estado de sincronización…'
+  }
+  if (!status.configured) {
+    return 'Falta configurar data/helpdesk.env para habilitar la sincronización directa.'
+  }
+  if (status.authBlocked) {
+    return 'Auto-sync pausado tras un error de autenticación.'
+  }
+  if (status.status === 'never') {
+    return 'Todavía no se ha sincronizado ningún requerimiento.'
   }
   if (status.status === 'error') {
     return 'La última sincronización falló.'
@@ -41,9 +67,16 @@ function syncLabel(status: HelpdeskSyncStatus | null): string {
 
 export function HelpdeskPage() {
   const [query, setQuery] = useState('')
+  const [statusFilter, setStatusFilter] = useState('all')
   const [tickets, setTickets] = useState<HelpdeskTicket[]>([])
   const [syncStatus, setSyncStatus] = useState<HelpdeskSyncStatus | null>(null)
   const [loading, setLoading] = useState(true)
+  const [syncing, setSyncing] = useState(false)
+  const [savingSettings, setSavingSettings] = useState(false)
+  const [syncFeedback, setSyncFeedback] = useState<{
+    kind: 'success' | 'error'
+    text: string
+  } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [reload, setReload] = useState(0)
   const [detailTicketId, setDetailTicketId] = useState<number | null>(null)
@@ -56,6 +89,7 @@ export function HelpdeskPage() {
         if (active) {
           setTickets(ticketList)
           setSyncStatus(status)
+          setError(null)
         }
       })
       .catch((caught: unknown) => {
@@ -76,8 +110,108 @@ export function HelpdeskPage() {
     }
   }, [query, reload])
 
-  const countLabel = `${tickets.length} ${
-    tickets.length === 1 ? 'ticket' : 'tickets'
+  const statusOptions = useMemo(() => {
+    const unique = new Map<string, string>()
+    for (const ticket of tickets) {
+      if (!unique.has(ticket.status)) {
+        unique.set(ticket.status, ticket.statusLabel)
+      }
+    }
+    return [
+      { value: 'all', label: 'Todos los estatus' },
+      ...Array.from(unique.entries()).map(([value, label]) => ({
+        value,
+        label,
+      })),
+    ]
+  }, [tickets])
+
+  const filteredTickets = useMemo(() => {
+    if (statusFilter === 'all') {
+      return tickets
+    }
+    return tickets.filter((ticket) => ticket.status === statusFilter)
+  }, [tickets, statusFilter])
+
+  const handleSyncNow = async () => {
+    setSyncing(true)
+    setSyncFeedback(null)
+    try {
+      const result = await requestHelpdeskSync()
+      setSyncStatus(result.syncStatus)
+      setSyncFeedback({
+        kind: 'success',
+        text: `Sincronización completa: ${result.created} creados, ${result.updated} actualizados.`,
+      })
+      setReload((value) => value + 1)
+    } catch (caught: unknown) {
+      const message = errorMessage(
+        caught,
+        'No se pudo sincronizar con Mesa de Ayuda.',
+      )
+      setSyncFeedback({ kind: 'error', text: message })
+      try {
+        const latest = await requestSyncStatus()
+        setSyncStatus(latest)
+      } catch {
+        // Conservamos el mensaje principal de error.
+      }
+    } finally {
+      setSyncing(false)
+    }
+  }
+
+  const handleToggleAutoSync = async () => {
+    if (!syncStatus) return
+    setSavingSettings(true)
+    setSyncFeedback(null)
+    try {
+      const updated = await requestUpdateHelpdeskSyncSettings({
+        autoSyncEnabled: !syncStatus.autoSyncEnabled,
+        intervalMinutes: syncStatus.intervalMinutes,
+      })
+      setSyncStatus(updated)
+    } catch (caught: unknown) {
+      setSyncFeedback({
+        kind: 'error',
+        text: errorMessage(
+          caught,
+          'No se pudo actualizar la configuración de auto-sync.',
+        ),
+      })
+    } finally {
+      setSavingSettings(false)
+    }
+  }
+
+  const handleIntervalChange = async (value: string | null) => {
+    if (!syncStatus || !value) return
+    const intervalMinutes = Number.parseInt(value, 10)
+    if (!Number.isInteger(intervalMinutes)) return
+
+    setSavingSettings(true)
+    setSyncFeedback(null)
+    try {
+      const updated = await requestUpdateHelpdeskSyncSettings({
+        autoSyncEnabled: syncStatus.autoSyncEnabled,
+        intervalMinutes,
+      })
+      setSyncStatus(updated)
+    } catch (caught: unknown) {
+      setSyncFeedback({
+        kind: 'error',
+        text: errorMessage(
+          caught,
+          'No se pudo actualizar el intervalo de auto-sync.',
+        ),
+      })
+    } finally {
+      setSavingSettings(false)
+    }
+  }
+
+  const countLabel = `${filteredTickets.length} ${
+    filteredTickets.length === 1 ? 'requerimiento' : 'requerimientos'
   }`
 
   return (
@@ -85,82 +219,199 @@ export function HelpdeskPage() {
       <div>
         <h1 className="text-xl font-semibold tracking-tight">Mesa de Ayuda</h1>
         <p className="text-sm text-muted-foreground">
-          Copia local de los tickets asignados que sincroniza tu agente local.
+          Copia local de solo lectura con tus requerimientos (R-) reportados en
+          Mesa de Ayuda y sus adjuntos.
         </p>
       </div>
 
       <Alert className="bg-muted/40" role="note">
         <AlertTitle>Sincronización de solo lectura</AlertTitle>
         <AlertDescription>
-          La extracción se ejecuta desde tu equipo con el agente local. QABase
-          no llama a la web institucional, no crea tickets y no modifica el
-          sistema de origen.
+          QABase consulta únicamente los requerimientos (R-) reportados por ti y
+          descarga sus adjuntos. Nunca crea, edita ni comenta tickets; ante un
+          fallo de acceso pausa el auto-sync para proteger tu cuenta.
         </AlertDescription>
       </Alert>
 
       <Card>
         <CardHeader>
-          <CardTitle>Copia local</CardTitle>
+          <CardTitle>Sincronización</CardTitle>
           <CardDescription>{syncLabel(syncStatus)}</CardDescription>
         </CardHeader>
-        <CardContent className="flex flex-wrap items-end justify-between gap-4 text-sm">
-          <div className="space-y-1">
-            <p className="text-muted-foreground">
-              Última sincronización:{' '}
-              <span className="text-foreground tabular-nums">
-                {formatDateTimeUtc(syncStatus?.lastFinishedAt ?? null)}
-              </span>
-            </p>
-            {syncStatus?.status === 'success' ? (
-              <p className="text-muted-foreground tabular-nums">
-                {syncStatus.createdCount} creados · {syncStatus.updatedCount}{' '}
-                actualizados · {syncStatus.rejectedCount} rechazados
+        <CardContent className="space-y-4 text-sm">
+          {syncStatus?.authBlocked ? (
+            <Alert variant="destructive">
+              <AlertTitle>Auto-sync pausado por seguridad</AlertTitle>
+              <AlertDescription>
+                El último intento de acceso fue rechazado. Revisa tus
+                credenciales en <code>data/helpdesk.env</code> y pulsa{' '}
+                <strong>Sincronizar ahora</strong> cuando estés seguro para
+                evitar el bloqueo al 5.º error.
+              </AlertDescription>
+            </Alert>
+          ) : null}
+
+          {syncFeedback ? (
+            <Alert
+              variant={syncFeedback.kind === 'error' ? 'destructive' : 'default'}
+            >
+              <AlertDescription>{syncFeedback.text}</AlertDescription>
+            </Alert>
+          ) : null}
+
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <div className="space-y-1">
+              <p className="text-muted-foreground">
+                Última sincronización:{' '}
+                <span className="text-foreground tabular-nums">
+                  {formatDateTimeUtc(syncStatus?.lastFinishedAt ?? null)}
+                </span>
               </p>
-            ) : null}
-            {syncStatus?.status === 'error' && syncStatus.message ? (
-              <p className="text-destructive">{syncStatus.message}</p>
-            ) : null}
+              {syncStatus?.status === 'success' ? (
+                <p className="text-muted-foreground tabular-nums">
+                  {syncStatus.createdCount} creados · {syncStatus.updatedCount}{' '}
+                  actualizados · {syncStatus.rejectedCount} rechazados
+                </p>
+              ) : null}
+              {syncStatus?.status === 'error' && syncStatus.message ? (
+                <p className="text-destructive">{syncStatus.message}</p>
+              ) : null}
+              {syncStatus ? (
+                <p className="text-xs text-muted-foreground">
+                  Auto-sync:{' '}
+                  {syncStatus.autoSyncEnabled && !syncStatus.authBlocked
+                    ? `Activo (cada ${syncStatus.intervalMinutes} min)`
+                    : 'Pausado'}
+                </p>
+              ) : null}
+            </div>
+
+            <div className="flex flex-wrap items-end gap-2">
+              {syncStatus ? (
+                <div className="w-36 space-y-1">
+                  <Label htmlFor="helpdesk-sync-interval" className="text-xs">
+                    Frecuencia
+                  </Label>
+                  <Select
+                    items={INTERVAL_OPTIONS}
+                    value={String(syncStatus.intervalMinutes)}
+                    onValueChange={(val) => void handleIntervalChange(val)}
+                    disabled={savingSettings}
+                  >
+                    <SelectTrigger id="helpdesk-sync-interval" className="h-8 w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {INTERVAL_OPTIONS.map((item) => (
+                        <SelectItem key={item.value} value={item.value}>
+                          {item.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              ) : null}
+
+              {syncStatus ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void handleToggleAutoSync()}
+                  disabled={savingSettings}
+                >
+                  {syncStatus.autoSyncEnabled ? (
+                    <>
+                      <Pause className="mr-1.5 size-3.5" aria-hidden="true" />
+                      Pausar auto-sync
+                    </>
+                  ) : (
+                    <>
+                      <Play className="mr-1.5 size-3.5" aria-hidden="true" />
+                      Activar auto-sync
+                    </>
+                  )}
+                </Button>
+              ) : null}
+
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setLoading(true)
+                  setError(null)
+                  setReload((value) => value + 1)
+                }}
+                disabled={loading}
+              >
+                {loading ? 'Actualizando…' : 'Actualizar lista'}
+              </Button>
+
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => void handleSyncNow()}
+                disabled={syncing || !syncStatus?.configured}
+              >
+                <RefreshCw className="mr-1.5 size-3.5" aria-hidden="true" />
+                {syncing ? 'Sincronizando…' : 'Sincronizar ahora'}
+              </Button>
+            </div>
           </div>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              setLoading(true)
-              setError(null)
-              setReload((value) => value + 1)
-            }}
-            disabled={loading}
-          >
-            {loading ? 'Actualizando…' : 'Actualizar lista'}
-          </Button>
         </CardContent>
       </Card>
 
       <Card>
         <CardHeader>
-          <CardTitle>Tickets</CardTitle>
+          <CardTitle>Requerimientos</CardTitle>
           <CardDescription>
             Búsqueda local por referencia, asunto o analista.
           </CardDescription>
         </CardHeader>
 
         <CardContent className="space-y-4">
-          <div className="w-full max-w-sm space-y-2">
-            <Label htmlFor="helpdesk-search">Buscar tickets</Label>
-            <Input
-              id="helpdesk-search"
-              name="helpdesk-search"
-              type="search"
-              spellCheck={false}
-              value={query}
-              onChange={(event) => {
-                setQuery(event.target.value)
-                setError(null)
-              }}
-              placeholder="Referencia, asunto o analista"
-              autoComplete="off"
-            />
+          <div className="flex flex-wrap items-end gap-4">
+            <div className="w-full max-w-sm space-y-2">
+              <Label htmlFor="helpdesk-search">Buscar requerimientos</Label>
+              <Input
+                id="helpdesk-search"
+                name="helpdesk-search"
+                type="search"
+                spellCheck={false}
+                value={query}
+                onChange={(event) => {
+                  setQuery(event.target.value)
+                  setError(null)
+                }}
+                placeholder="Referencia, asunto o analista"
+                autoComplete="off"
+              />
+            </div>
+
+            <div className="w-full sm:w-48 space-y-2">
+              <Label htmlFor="helpdesk-status-filter">Estatus</Label>
+              <Select
+                items={statusOptions}
+                value={statusFilter}
+                onValueChange={(value) => {
+                  if (value !== null) {
+                    setStatusFilter(value)
+                  }
+                }}
+              >
+                <SelectTrigger id="helpdesk-status-filter" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {statusOptions.map((item) => (
+                    <SelectItem key={item.value} value={item.value}>
+                      {item.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
           </div>
 
           {error ? (
@@ -191,28 +442,29 @@ export function HelpdeskPage() {
                 <Skeleton key={index} className="h-9 w-full" />
               ))}
             </div>
-          ) : tickets.length === 0 ? (
+          ) : filteredTickets.length === 0 ? (
             <div className="space-y-1 py-8 text-center">
               <p className="text-sm font-medium">Sin tickets sincronizados</p>
               <p className="text-sm text-muted-foreground">
-                Ejecuta el agente local en tu equipo para traer los tickets
-                asignados.
+                Pulsa Sincronizar ahora o espera al auto-sync para traer tus
+                requerimientos reportados.
               </p>
             </div>
           ) : (
-            <Table aria-label="Tickets de Mesa de Ayuda">
+            <Table aria-label="Requerimientos de Mesa de Ayuda">
               <TableHeader>
                 <TableRow>
                   <TableHead>Referencia</TableHead>
-                  <TableHead>Asunto</TableHead>
-                  <TableHead>Estado</TableHead>
+                  <TableHead>Asunto y resumen</TableHead>
+                  <TableHead>Estatus</TableHead>
                   <TableHead>Analista</TableHead>
-                  <TableHead>Fecha de reporte</TableHead>
+                  <TableHead>Adjuntos</TableHead>
+                  <TableHead>Fecha de inicio</TableHead>
                   <TableHead className="text-right">Acciones</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {tickets.map((ticket) => (
+                {filteredTickets.map((ticket) => (
                   <TableRow
                     key={ticket.id}
                     className="[content-visibility:auto] [contain-intrinsic-size:48px]"
@@ -220,13 +472,30 @@ export function HelpdeskPage() {
                     <TableCell className="font-medium">
                       {ticket.reference}
                     </TableCell>
-                    <TableCell className="min-w-64 whitespace-normal break-words">
-                      {ticket.subject}
+                    <TableCell className="min-w-64 max-w-md whitespace-normal break-words">
+                      <p className="font-medium text-foreground">
+                        {ticket.subject}
+                      </p>
+                      {ticket.description ? (
+                        <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">
+                          {ticket.description}
+                        </p>
+                      ) : null}
                     </TableCell>
                     <TableCell>
                       <Badge variant="secondary">{ticket.statusLabel}</Badge>
                     </TableCell>
                     <TableCell>{ticket.analyst ?? '—'}</TableCell>
+                    <TableCell className="tabular-nums">
+                      {ticket.attachments.length > 0 ? (
+                        <span className="inline-flex items-center gap-1 text-xs text-foreground">
+                          <Paperclip className="size-3.5" aria-hidden="true" />
+                          {ticket.attachments.length}
+                        </span>
+                      ) : (
+                        '—'
+                      )}
+                    </TableCell>
                     <TableCell className="tabular-nums">
                       {formatDate(ticket.reportedAt?.slice(0, 10) ?? null)}
                     </TableCell>
@@ -249,7 +518,7 @@ export function HelpdeskPage() {
             </Table>
           )}
 
-          {!loading && tickets.length > 0 ? (
+          {!loading ? (
             <p className="text-xs text-muted-foreground tabular-nums">
               {countLabel}
             </p>

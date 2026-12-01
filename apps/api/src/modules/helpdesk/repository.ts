@@ -146,6 +146,80 @@ export function listAttachments(
     .all(ticketId) as AttachmentRow[]
 }
 
+export function listAllAttachmentsByTicketIds(
+  db: DatabaseSync,
+  ticketIds: readonly number[],
+): Map<number, AttachmentRow[]> {
+  const grouped = new Map<number, AttachmentRow[]>()
+  if (ticketIds.length === 0) {
+    return grouped
+  }
+  const placeholders = ticketIds.map(() => '?').join(', ')
+  const rows = db
+    .prepare(
+      `SELECT id, ticket_id AS ticketId, source_id AS sourceId,
+              file_name AS fileName, content_type AS contentType,
+              size_bytes AS sizeBytes, storage_path AS storagePath
+         FROM helpdesk_attachments
+        WHERE ticket_id IN (${placeholders})
+        ORDER BY file_name ASC, id ASC`,
+    )
+    .all(...ticketIds) as AttachmentRow[]
+
+  for (const row of rows) {
+    const existing = grouped.get(row.ticketId)
+    if (existing) {
+      existing.push(row)
+    } else {
+      grouped.set(row.ticketId, [row])
+    }
+  }
+  return grouped
+}
+
+export function upsertAttachment(
+  db: DatabaseSync,
+  input: {
+    ticketId: number
+    sourceId: string
+    fileName: string
+    contentType: string | null
+    sizeBytes: number | null
+    storagePath: string | null
+    now: string
+  },
+): void {
+  db.prepare(
+    `INSERT INTO helpdesk_attachments
+      (ticket_id, source_id, file_name, content_type, size_bytes, storage_path, imported_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (ticket_id, source_id) DO UPDATE SET
+       file_name = excluded.file_name,
+       content_type = excluded.content_type,
+       size_bytes = excluded.size_bytes,
+       storage_path = excluded.storage_path,
+       imported_at = excluded.imported_at`,
+  ).run(
+    input.ticketId,
+    input.sourceId,
+    input.fileName,
+    input.contentType,
+    input.sizeBytes,
+    input.storagePath,
+    input.now,
+  )
+}
+
+export function findTicketIdByReference(
+  db: DatabaseSync,
+  reference: string,
+): number | null {
+  const row = db
+    .prepare('SELECT id FROM helpdesk_tickets WHERE reference = ?')
+    .get(reference) as { id: number } | undefined
+  return row?.id ?? null
+}
+
 export function findAttachmentById(
   db: DatabaseSync,
   attachmentId: number,
@@ -160,4 +234,134 @@ export function findAttachmentById(
       )
       .get(attachmentId) as AttachmentRow | undefined) ?? null
   )
+}
+
+export type SyncStateRow = {
+  status: 'never' | 'success' | 'error'
+  lastStartedAt: string | null
+  lastFinishedAt: string | null
+  message: string | null
+  createdCount: number
+  updatedCount: number
+  rejectedCount: number
+  autoSyncEnabled: boolean
+  intervalMinutes: number
+  authBlocked: boolean
+}
+
+export function getSyncStateRow(db: DatabaseSync): SyncStateRow {
+  const row = db
+    .prepare(
+      `SELECT status,
+              last_started_at AS lastStartedAt,
+              last_finished_at AS lastFinishedAt,
+              message,
+              created_count AS createdCount,
+              updated_count AS updatedCount,
+              rejected_count AS rejectedCount,
+              auto_sync_enabled AS autoSyncEnabled,
+              interval_minutes AS intervalMinutes,
+              auth_blocked AS authBlocked
+         FROM helpdesk_sync_state
+        WHERE id = 1`,
+    )
+    .get() as
+    | (Omit<SyncStateRow, 'autoSyncEnabled' | 'authBlocked'> & {
+        autoSyncEnabled: number
+        authBlocked: number
+      })
+    | undefined
+
+  if (!row) {
+    return {
+      status: 'never',
+      lastStartedAt: null,
+      lastFinishedAt: null,
+      message: null,
+      createdCount: 0,
+      updatedCount: 0,
+      rejectedCount: 0,
+      autoSyncEnabled: true,
+      intervalMinutes: 15,
+      authBlocked: false,
+    }
+  }
+
+  return {
+    ...row,
+    autoSyncEnabled: row.autoSyncEnabled === 1,
+    authBlocked: row.authBlocked === 1,
+  }
+}
+
+export function markSyncStarted(db: DatabaseSync, startedAt: string): void {
+  db.prepare(
+    'UPDATE helpdesk_sync_state SET last_started_at = ?, message = NULL WHERE id = 1',
+  ).run(startedAt)
+}
+
+export function markSyncSuccess(
+  db: DatabaseSync,
+  input: {
+    finishedAt: string
+    createdCount: number
+    updatedCount: number
+    rejectedCount: number
+  },
+): void {
+  db.prepare(
+    `UPDATE helpdesk_sync_state
+        SET status = 'success',
+            last_finished_at = ?,
+            message = NULL,
+            created_count = ?,
+            updated_count = ?,
+            rejected_count = ?,
+            auth_blocked = 0
+      WHERE id = 1`,
+  ).run(
+    input.finishedAt,
+    input.createdCount,
+    input.updatedCount,
+    input.rejectedCount,
+  )
+}
+
+export function markSyncError(
+  db: DatabaseSync,
+  input: {
+    finishedAt: string
+    message: string
+    rejectedCount: number
+    authBlocked?: boolean
+  },
+): void {
+  db.prepare(
+    `UPDATE helpdesk_sync_state
+        SET status = 'error',
+            last_finished_at = ?,
+            message = ?,
+            created_count = 0,
+            updated_count = 0,
+            rejected_count = ?,
+            auth_blocked = COALESCE(?, auth_blocked)
+      WHERE id = 1`,
+  ).run(
+    input.finishedAt,
+    input.message,
+    input.rejectedCount,
+    input.authBlocked === undefined ? null : input.authBlocked ? 1 : 0,
+  )
+}
+
+export function updateSyncSettingsRow(
+  db: DatabaseSync,
+  input: { autoSyncEnabled: boolean; intervalMinutes: number },
+): void {
+  db.prepare(
+    `UPDATE helpdesk_sync_state
+        SET auto_sync_enabled = ?,
+            interval_minutes = ?
+      WHERE id = 1`,
+  ).run(input.autoSyncEnabled ? 1 : 0, input.intervalMinutes)
 }

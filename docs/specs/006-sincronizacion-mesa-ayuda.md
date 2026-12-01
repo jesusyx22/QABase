@@ -1,15 +1,17 @@
-# 006 — Sincronización de Mesa de Ayuda desde agente local
+# 006 — Sincronización de Mesa de Ayuda
 
 - **Estado:** aprobada
-- **Fecha:** 2026-10-18
-- **ADR:** `docs/adr/0005-sincronizacion-agente-local.md`
+- **Fecha:** 2026-10-18 (actualizada 2026-11-30)
+- **ADR:** `docs/adr/0005-sincronizacion-agente-local.md`, `docs/adr/0016-sincronizacion-directa-mesa-ayuda.md`
 - **Sustituye:** importación CSV de la spec 005
 
 ## Contexto
 
-No hay CSV disponible. La web institucional no es alcanzable desde el VPS, pero
-sí desde la red del usuario/Termux. La sincronización debe ser de solo lectura y
-nunca crear tickets.
+No hay CSV disponible y la cuenta no tiene perfil `REST Services User`.
+QABase corre localmente con acceso directo a `mesadeayuda.cajalosandes.pe`
+(Backoffice `pages/UI.php`). La sincronización debe ser de solo lectura,
+importar únicamente requerimientos (`R-*`) reportados por el usuario y nunca
+crear tickets ni reintentar logins fallidos en bucle.
 
 ## API
 
@@ -52,19 +54,21 @@ type IngestResult = {
 
 ### `GET /api/helpdesk/sync-status`
 
-Requiere `mesa.ver`. Devuelve:
+Requiere `mesa.ver`. Devuelve `HelpdeskSyncStatus` (`status`, `lastStartedAt`,
+`lastFinishedAt`, `message`, `createdCount`, `updatedCount`, `rejectedCount`,
+`autoSyncEnabled`, `intervalMinutes`, `authBlocked`, `configured`).
 
-```ts
-type SyncStatus = {
-  status: 'never' | 'success' | 'error'
-  lastStartedAt: string | null
-  lastFinishedAt: string | null
-  message: string | null
-  createdCount: number
-  updatedCount: number
-  rejectedCount: number
-}
-```
+### `POST /api/helpdesk/sync`
+
+Requiere sesión + CSRF + `mesa.ver`. Dispara la sincronización directa de solo
+lectura usando credenciales de `data/helpdesk.env` (o `HELPDESK_*` del
+entorno), con bloqueo de concurrencia (409 si ya corre) y circuit breaker ante
+fallo de autenticación (`authBlocked = true`).
+
+### `PATCH /api/helpdesk/sync-settings`
+
+Requiere sesión + CSRF + `mesa.ver`. Actualiza `autoSyncEnabled` e
+`intervalMinutes` (5–1440 min) en `helpdesk_sync_state` con evento de auditoría.
 
 ## Agente local
 

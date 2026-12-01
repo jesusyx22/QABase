@@ -1,21 +1,27 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HelpdeskPage } from '@/pages/HelpdeskPage'
 import {
+  requestHelpdeskSync,
   requestSyncStatus,
   requestTicket,
   requestTickets,
+  requestUpdateHelpdeskSyncSettings,
 } from '@/features/helpdesk/api'
 
 vi.mock('@/features/helpdesk/api', () => ({
+  requestHelpdeskSync: vi.fn(),
   requestSyncStatus: vi.fn(),
   requestTicket: vi.fn(),
   requestTickets: vi.fn(),
+  requestUpdateHelpdeskSyncSettings: vi.fn(),
 }))
 
 const requestTicketsMock = vi.mocked(requestTickets)
 const requestTicketMock = vi.mocked(requestTicket)
 const requestSyncStatusMock = vi.mocked(requestSyncStatus)
+const requestHelpdeskSyncMock = vi.mocked(requestHelpdeskSync)
+const requestUpdateSettingsMock = vi.mocked(requestUpdateHelpdeskSyncSettings)
 
 const summary = {
   id: 1,
@@ -24,7 +30,7 @@ const summary = {
   description: 'Detalle completo',
   status: 'new',
   statusLabel: 'Nuevo',
-  requester: 'Ana',
+  requester: 'Jesus Arratia',
   organization: 'QA',
   team: 'Soporte',
   analyst: 'JORGE',
@@ -42,6 +48,10 @@ const successStatus = {
   createdCount: 1,
   updatedCount: 0,
   rejectedCount: 0,
+  autoSyncEnabled: true,
+  intervalMinutes: 15,
+  authBlocked: false,
+  configured: true,
 }
 
 beforeEach(() => {
@@ -54,7 +64,7 @@ afterEach(() => {
 })
 
 describe('HelpdeskPage', () => {
-  it('muestra la sincronización de solo lectura y la lista local', async () => {
+  it('muestra la sincronización de solo lectura, el resumen y el botón Sincronizar ahora', async () => {
     requestTicketsMock.mockResolvedValue([summary])
 
     render(<HelpdeskPage />)
@@ -62,9 +72,10 @@ describe('HelpdeskPage', () => {
     expect(await screen.findByText('R-900')).toBeInTheDocument()
     expect(screen.getByText('Nuevo')).toBeInTheDocument()
     expect(screen.getByText('JORGE')).toBeInTheDocument()
+    expect(screen.getByText('Detalle completo')).toBeInTheDocument()
     expect(screen.getByText(/Sincronización de solo lectura/)).toBeInTheDocument()
     expect(
-      screen.getByText(/QABase no llama a la web institucional/),
+      screen.getByText(/QABase consulta únicamente los requerimientos \(R-\) reportados por ti/),
     ).toBeInTheDocument()
     expect(
       screen.queryByRole('button', { name: /Importar CSV/ }),
@@ -73,15 +84,62 @@ describe('HelpdeskPage', () => {
       screen.queryByRole('button', { name: /crear ticket/i }),
     ).not.toBeInTheDocument()
     expect(
-      screen.getByRole('button', { name: 'Actualizar lista' }),
-    ).toBeInTheDocument()
+      screen.getByRole('button', { name: 'Sincronizar ahora' }),
+    ).toBeEnabled()
     expect(
-      screen.getByRole('button', { name: /Ver detalle del ticket/ }),
+      screen.getByRole('button', { name: 'Actualizar lista' }),
     ).toBeInTheDocument()
     expect(requestTicketsMock).toHaveBeenCalledWith('')
   })
 
-  it('muestra la copia vacía sin acciones de importación', async () => {
+  it('ejecuta Sincronizar ahora y muestra el resumen de cambios', async () => {
+    requestTicketsMock.mockResolvedValue([summary])
+    requestHelpdeskSyncMock.mockResolvedValue({
+      created: 2,
+      updated: 1,
+      rejected: [],
+      syncStatus: { ...successStatus, createdCount: 2, updatedCount: 1 },
+    })
+
+    render(<HelpdeskPage />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Sincronizar ahora' }))
+
+    await waitFor(() => expect(requestHelpdeskSyncMock).toHaveBeenCalledTimes(1))
+    expect(
+      await screen.findByText(/Sincronización completa: 2 creados, 1 actualizados/),
+    ).toBeInTheDocument()
+  })
+
+  it('permite pausar el auto-sync y muestra el aviso si authBlocked es true', async () => {
+    requestTicketsMock.mockResolvedValue([])
+    requestSyncStatusMock.mockResolvedValue({
+      ...successStatus,
+      authBlocked: true,
+    })
+    requestUpdateSettingsMock.mockResolvedValue({
+      ...successStatus,
+      authBlocked: true,
+      autoSyncEnabled: false,
+    })
+
+    render(<HelpdeskPage />)
+
+    expect(
+      await screen.findByText('Auto-sync pausado por seguridad'),
+    ).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Pausar auto-sync' }))
+
+    await waitFor(() =>
+      expect(requestUpdateSettingsMock).toHaveBeenCalledWith({
+        autoSyncEnabled: false,
+        intervalMinutes: 15,
+      }),
+    )
+  })
+
+  it('muestra la copia vacía sin acciones de importación ni creación', async () => {
     requestTicketsMock.mockResolvedValue([])
 
     render(<HelpdeskPage />)
@@ -111,17 +169,18 @@ describe('HelpdeskPage', () => {
     expect(requestTicketMock).not.toHaveBeenCalled()
   })
 
-  it('abre el detalle con descripción y enlaces de anexos', async () => {
+  it('abre el detalle con visualización inline y descarga de adjuntos', async () => {
     requestTicketsMock.mockResolvedValue([summary])
     requestTicketMock.mockResolvedValue({
       ...summary,
       attachments: [
         {
           id: 7,
-          fileName: 'anexo.pdf',
-          contentType: 'application/pdf',
+          fileName: 'captura.png',
+          contentType: 'image/png',
           sizeBytes: 2048,
           downloadUrl: '/api/helpdesk/attachments/7/download',
+          previewUrl: '/api/helpdesk/attachments/7/download?inline=1',
         },
       ],
     })
@@ -132,15 +191,23 @@ describe('HelpdeskPage', () => {
       await screen.findByRole('button', { name: /Ver detalle del ticket/ }),
     )
 
-    expect(await screen.findByText('Ticket R-900')).toBeInTheDocument()
-    expect(screen.getByText('Detalle completo')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'anexo.pdf' })).toHaveAttribute(
+    expect(await screen.findByText('Requerimiento R-900')).toBeInTheDocument()
+    expect(screen.getAllByText('Detalle completo').length).toBeGreaterThanOrEqual(2)
+    expect(screen.getByRole('link', { name: 'Visualizar captura.png' })).toHaveAttribute(
+      'href',
+      '/api/helpdesk/attachments/7/download?inline=1',
+    )
+    expect(screen.getByRole('link', { name: 'Descargar captura.png' })).toHaveAttribute(
       'href',
       '/api/helpdesk/attachments/7/download',
     )
+    expect(screen.getByRole('img', { name: 'captura.png' })).toHaveAttribute(
+      'src',
+      '/api/helpdesk/attachments/7/download?inline=1',
+    )
   })
 
-  it('indica cuando el detalle no tiene anexos', async () => {
+  it('indica cuando el detalle no tiene adjuntos', async () => {
     requestTicketsMock.mockResolvedValue([
       { ...summary, description: null },
     ])
@@ -153,6 +220,6 @@ describe('HelpdeskPage', () => {
     )
 
     expect(await screen.findByText('Sin descripción')).toBeInTheDocument()
-    expect(screen.getByText('Sin anexos')).toBeInTheDocument()
+    expect(screen.getByText('Sin adjuntos')).toBeInTheDocument()
   })
 })

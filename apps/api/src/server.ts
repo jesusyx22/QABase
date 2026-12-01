@@ -25,6 +25,12 @@ import {
   type ProxyProcessController,
 } from './modules/proxies/control'
 import { registerHelpdeskRoutes } from './routes/helpdesk'
+import { loadHelpdeskClientConfig } from './modules/helpdesk/config'
+import { createHelpdeskScheduler } from './modules/helpdesk/scheduler'
+import {
+  createHelpdeskSyncCoordinator,
+  type HelpdeskSyncCoordinator,
+} from './modules/helpdesk/sync'
 import { registerPersonalRoutes } from './routes/personal'
 import { registerRecordRoutes } from './routes/records'
 import { registerRoleRoutes } from './routes/roles'
@@ -47,6 +53,10 @@ export type ServerOptions = {
   proxyInspector?: ProcessInspector
   proxyController?: ProxyProcessController
   proxyHealthCheck?: ProxyHealthCheck
+  helpdeskRootDir?: string
+  helpdeskAttachmentsDir?: string
+  helpdeskCoordinator?: HelpdeskSyncCoordinator
+  enableHelpdeskScheduler?: boolean
 }
 
 function errorBody(code: ApiError['error']['code'], message: string): ApiError {
@@ -141,11 +151,35 @@ export async function buildServer(options: ServerOptions): Promise<FastifyInstan
     clock: options.clock,
   })
 
+  const helpdeskRootDir = options.helpdeskRootDir ?? process.cwd()
+  const helpdeskCoordinator =
+    options.helpdeskCoordinator ??
+    createHelpdeskSyncCoordinator({
+      db: options.db,
+      clock: options.clock,
+      getConfig: () => loadHelpdeskClientConfig(helpdeskRootDir),
+      attachmentsDir:
+        options.helpdeskAttachmentsDir ??
+        join(helpdeskRootDir, 'data', 'helpdesk-attachments'),
+    })
+
   registerHelpdeskRoutes(app, {
     db: options.db,
     clock: options.clock,
     syncToken: options.syncToken,
+    coordinator: helpdeskCoordinator,
   })
+
+  if (options.enableHelpdeskScheduler) {
+    const scheduler = createHelpdeskScheduler({
+      coordinator: helpdeskCoordinator,
+      clock: options.clock,
+    })
+    scheduler.start()
+    app.addHook('onClose', async () => {
+      scheduler.stop()
+    })
+  }
 
   registerAccessRoutes(app, {
     db: options.db,
