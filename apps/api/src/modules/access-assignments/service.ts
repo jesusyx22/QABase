@@ -58,6 +58,7 @@ export type AssignmentView = {
     updatedAt: string
   }
   expiresOn: string
+  sourceTicketReference: string | null
   state: 'current' | 'expiring' | 'expired'
   urgency: 'ok' | 'warning' | 'critical' | 'expired'
   daysRemaining: number
@@ -168,6 +169,7 @@ function toView(row: AssignmentRow, today: string): AssignmentView {
       updatedAt: row.accessUpdatedAt,
     },
     expiresOn: row.expiresOn,
+    sourceTicketReference: row.sourceTicketReference,
     ...timing,
     version: row.version,
     createdAt: row.createdAt,

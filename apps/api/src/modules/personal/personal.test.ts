@@ -247,6 +247,39 @@ describe('altas y cambios', () => {
 
     db.close()
   })
+
+  it('guarda usuario VPN e IP fija válida y rechaza IP inválida', async () => {
+    const db = createTestDatabase()
+    const actor = await adminActor(db)
+
+    const person = createPerson(db, actor, {
+      name: 'Usuario Externo',
+      vpnUsername: '  SOL-EXTERNO ',
+      sourceIp: '10.4.24.99',
+      now,
+    })
+    expect(person.vpnUsername).toBe('sol-externo')
+    expect(person.sourceIp).toBe('10.4.24.99')
+
+    const updated = updatePersonDetails(db, actor, person.id, {
+      vpnUsername: 'sol-externo2',
+      sourceIp: null,
+      version: person.version,
+      now,
+    })
+    expect(updated.vpnUsername).toBe('sol-externo2')
+    expect(updated.sourceIp).toBeNull()
+
+    expect(() =>
+      createPerson(db, actor, {
+        name: 'Con IP mala',
+        sourceIp: '999.999.1.1',
+        now,
+      }),
+    ).toThrow(/IP fija/)
+
+    db.close()
+  })
 })
 
 describe('opciones para registros', () => {

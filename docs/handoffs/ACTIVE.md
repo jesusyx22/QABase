@@ -456,14 +456,15 @@ calculan bajo demanda; la UI refresca cada 10 s mientras la página está visibl
 
 ## 14. Verificación ejecutada
 
-`npm run verify` ejecutado en `dev` (2026-12-01 17:17 UTC) tras optimizar la
-caché de adjuntos (126 requerimientos y 104 adjuntos sincronizados en real),
-ampliar búsqueda al resumen/descripción, agregar filtros por analista/estatus/fecha,
-ordenamiento por fecha y auto-refresco silencioso en UI:
+`npm run verify` ejecutado en `dev` (2026-12-01 21:16 UTC) tras implementar la
+integración Mesa de Ayuda → `/accesos/qas` (migración `014` con `vpn_username` y
+`source_ip` en `personal_qa`, `source_ticket_reference` en `access_assignments`,
+parser `.xlsx` con `<mergeCells>`, auto-creación de accesos faltantes, botón en
+`AccessesQaPage` y acoplamiento al auto-sync de Mesa de Ayuda):
 
 - `typecheck`: OK
 - `lint`: OK
-- `test`: 46 archivos, 362 pruebas, todas pasaron
+- `test`: 47 archivos, 368 pruebas, todas pasaron
 - `build`: OK
 - código de salida: 0
 
@@ -494,6 +495,7 @@ ordenamiento por fecha y auto-refresco silencioso en UI:
 
 ## 16. Siguiente paso recomendado
 
-Reiniciar el proceso de QABase para cargar el build nuevo con caché de adjuntos,
-filtros completos y orden por fecha en `dev`. Cuando el usuario lo valide,
-integrar `dev` → `cert` → `main`.
+Reiniciar el proceso de QABase en `dev` para aplicar la migración `014` y el
+nuevo build, luego abrir `/accesos/qas` y pulsar **Sincronizar desde Mesa de Ayuda**
+(y completar en **Personal QA** la IP fija de Luane y en **Accesos** los
+detalles de las IPs nuevas creadas). Cuando esté validado, integrar `dev` → `cert` → `main`.

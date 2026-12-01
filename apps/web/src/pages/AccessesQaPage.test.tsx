@@ -13,6 +13,7 @@ import {
   createAssignment,
   requestOverview,
   requestPersonAssignments,
+  requestSyncAssignmentsFromHelpdesk,
   type OverviewResponse,
 } from '@/features/access-assignments/api'
 import { requestAccesses } from '@/features/accesses/api'
@@ -21,6 +22,7 @@ vi.mock('@/features/access-assignments/api', () => ({
   requestOverview: vi.fn(),
   requestPersonAssignments: vi.fn(),
   requestAccessAssignments: vi.fn(),
+  requestSyncAssignmentsFromHelpdesk: vi.fn(),
   createAssignment: vi.fn(),
   updateAssignment: vi.fn(),
   requestAssignmentHistory: vi.fn(),
@@ -54,6 +56,7 @@ const requestOverviewMock = vi.mocked(requestOverview)
 const requestAccessesMock = vi.mocked(requestAccesses)
 const requestPersonAssignmentsMock = vi.mocked(requestPersonAssignments)
 const createAssignmentMock = vi.mocked(createAssignment)
+const syncFromHelpdeskMock = vi.mocked(requestSyncAssignmentsFromHelpdesk)
 
 const sampleOverview: OverviewResponse = {
   kpis: {
@@ -448,5 +451,42 @@ describe('AccessesQaPage', () => {
       name: 'Asignar acceso a Elena Torres',
     })
     expect(inactiveAssignBtn).toBeDisabled()
+  })
+
+  it('sincroniza desde Mesa de Ayuda y muestra los accesos nuevos creados', async () => {
+    requestOverviewMock.mockResolvedValue(sampleOverview)
+    syncFromHelpdeskMock.mockResolvedValue({
+      excelsProcessed: 3,
+      excelsSkipped: 0,
+      rulesParsed: 8,
+      accessesCreated: 1,
+      createdAccesses: [
+        {
+          id: 99,
+          address: '10.5.5.182',
+          port: 3389,
+          portEnd: 3389,
+          protocol: 'tcp',
+          ticketReference: 'R-281763',
+        },
+      ],
+      assignmentsCreated: 4,
+      assignmentsUpdated: 1,
+      unmatchedUsers: [],
+    })
+
+    renderComponent()
+
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Sincronizar desde Mesa de Ayuda',
+      }),
+    )
+
+    await waitFor(() => expect(syncFromHelpdeskMock).toHaveBeenCalledTimes(1))
+    expect(
+      await screen.findByText('Sincronización desde Mesa de Ayuda completada'),
+    ).toBeInTheDocument()
+    expect(screen.getByText(/10\.5\.5\.182:3389 \(R-281763\)/)).toBeInTheDocument()
   })
 })

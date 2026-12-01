@@ -22,6 +22,7 @@ import {
   type FetchedTicket,
   type ItopClient,
 } from './itop-client'
+import { syncAccessAssignmentsFromHelpdeskExcels } from './firewall-sync'
 import {
   findTicketIdByReference,
   getSyncStateRow,
@@ -420,6 +421,15 @@ export function createHelpdeskSyncCoordinator(options: {
         finishedAt,
         options.attachmentsDir,
       )
+
+      try {
+        syncAccessAssignmentsFromHelpdeskExcels(options.db, {
+          now: finishedAt,
+          actor,
+        })
+      } catch {
+        // Un fallo puntual en un Excel adjunto no invalida la sincronización de tickets.
+      }
 
       if (actor) {
         insertAuditEvent(

@@ -30,7 +30,10 @@ import {
   type Person,
 } from '@/features/personal/api'
 import { PersonHistoryDialog } from '@/features/personal/PersonHistoryDialog'
-import { PersonNameDialog } from '@/features/personal/PersonNameDialog'
+import {
+  PersonNameDialog,
+  type PersonFormValues,
+} from '@/features/personal/PersonNameDialog'
 import { PersonStatusDialog } from '@/features/personal/PersonStatusDialog'
 
 const SKELETON_ROWS = [0, 1, 2, 3, 4, 5]
@@ -102,13 +105,32 @@ export function PersonalPage() {
     setReloadKey((key) => key + 1)
   }
 
-  const handleCreate = async (name: string) => {
-    await createPerson(name)
+  const handleCreate = async (values: PersonFormValues) => {
+    if (values.vpnUsername !== null || values.sourceIp !== null) {
+      await createPerson(values.name, {
+        vpnUsername: values.vpnUsername,
+        sourceIp: values.sourceIp,
+      })
+    } else {
+      await createPerson(values.name)
+    }
     reload()
   }
 
-  const handleRename = async (person: Person, name: string) => {
-    await updatePerson(person.id, { name, version: person.version })
+  const handleRename = async (person: Person, values: PersonFormValues) => {
+    const changes: Parameters<typeof updatePerson>[1] = {
+      version: person.version,
+    }
+    if (values.name !== person.name) {
+      changes.name = values.name
+    }
+    if (values.vpnUsername !== (person.vpnUsername ?? null)) {
+      changes.vpnUsername = values.vpnUsername
+    }
+    if (values.sourceIp !== (person.sourceIp ?? null)) {
+      changes.sourceIp = values.sourceIp
+    }
+    await updatePerson(person.id, changes)
     reload()
   }
 
@@ -213,6 +235,7 @@ export function PersonalPage() {
                 <TableHeader>
                   <TableRow>
                     <TableHead>Nombre</TableHead>
+                    <TableHead>Usuario VPN / IP</TableHead>
                     <TableHead>ID</TableHead>
                     <TableHead>Estado</TableHead>
                     <TableHead className="text-right">Acciones</TableHead>
@@ -223,6 +246,9 @@ export function PersonalPage() {
                     <TableRow key={row}>
                       <TableCell>
                         <Skeleton className="h-4 w-40" />
+                      </TableCell>
+                      <TableCell>
+                        <Skeleton className="h-4 w-28" />
                       </TableCell>
                       <TableCell>
                         <Skeleton className="h-4 w-8" />
@@ -274,6 +300,7 @@ export function PersonalPage() {
               <TableHeader>
                 <TableRow>
                   <TableHead>Nombre</TableHead>
+                  <TableHead>Usuario VPN / IP</TableHead>
                   <TableHead>ID</TableHead>
                   <TableHead>Estado</TableHead>
                   <TableHead className="text-right">Acciones</TableHead>
@@ -289,6 +316,16 @@ export function PersonalPage() {
                       >
                         {person.name}
                       </div>
+                    </TableCell>
+                    <TableCell className="text-xs text-muted-foreground">
+                      {person.vpnUsername || person.sourceIp ? (
+                        <div className="space-y-0.5 font-mono">
+                          {person.vpnUsername ? <div>{person.vpnUsername}</div> : null}
+                          {person.sourceIp ? <div>{person.sourceIp}</div> : null}
+                        </div>
+                      ) : (
+                        '—'
+                      )}
                     </TableCell>
                     <TableCell className="tabular-nums">
                       {person.id}
@@ -359,8 +396,10 @@ export function PersonalPage() {
         <PersonNameDialog
           mode="rename"
           initialName={renameTarget.name}
+          initialVpnUsername={renameTarget.vpnUsername}
+          initialSourceIp={renameTarget.sourceIp}
           onClose={() => setRenameTarget(null)}
-          onSubmit={(name) => handleRename(renameTarget, name)}
+          onSubmit={(values) => handleRename(renameTarget, values)}
         />
       ) : null}
 

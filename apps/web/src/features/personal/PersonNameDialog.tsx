@@ -12,27 +12,45 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { errorMessage } from '@/lib/format'
 
+export type PersonFormValues = {
+  name: string
+  vpnUsername: string | null
+  sourceIp: string | null
+}
+
 type PersonNameDialogProps = {
   mode: 'create' | 'rename'
   initialName?: string
+  initialVpnUsername?: string | null
+  initialSourceIp?: string | null
   onClose: () => void
-  onSubmit: (name: string) => Promise<void>
+  onSubmit: (values: PersonFormValues) => Promise<void>
 }
 
 export function PersonNameDialog({
   mode,
   initialName = '',
+  initialVpnUsername = null,
+  initialSourceIp = null,
   onClose,
   onSubmit,
 }: PersonNameDialogProps) {
   const [name, setName] = useState(initialName)
+  const [vpnUsername, setVpnUsername] = useState(initialVpnUsername ?? '')
+  const [sourceIp, setSourceIp] = useState(initialSourceIp ?? '')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
 
   const trimmedName = name.trim()
+  const normalizedVpn = vpnUsername.trim().toLowerCase() || null
+  const normalizedIp = sourceIp.trim() || null
   const isValid = trimmedName.length >= 1 && trimmedName.length <= 200
   const isRename = mode === 'rename'
-  const unchanged = isRename && trimmedName === initialName
+  const unchanged =
+    isRename &&
+    trimmedName === initialName &&
+    normalizedVpn === (initialVpnUsername ?? null) &&
+    normalizedIp === (initialSourceIp ?? null)
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -43,13 +61,17 @@ export function PersonNameDialog({
       return
     }
     if (unchanged) {
-      setError('El nombre no ha cambiado.')
+      setError('No hay cambios para guardar.')
       return
     }
 
     setSubmitting(true)
     try {
-      await onSubmit(trimmedName)
+      await onSubmit({
+        name: trimmedName,
+        vpnUsername: normalizedVpn,
+        sourceIp: normalizedIp,
+      })
       onClose()
     } catch (caught) {
       setError(errorMessage(caught, 'No se pudo guardar la persona.'))
@@ -71,11 +93,11 @@ export function PersonNameDialog({
         <form className="grid gap-4" onSubmit={handleSubmit} noValidate>
           <DialogHeader>
             <DialogTitle>
-              {isRename ? 'Renombrar persona' : 'Nueva persona'}
+              {isRename ? 'Editar persona' : 'Nueva persona'}
             </DialogTitle>
             <DialogDescription>
               {isRename
-                ? `Nuevo nombre para ${initialName}.`
+                ? `Datos de catálogo y red para ${initialName}.`
                 : 'La persona se crea activa en el catálogo.'}
             </DialogDescription>
           </DialogHeader>
@@ -101,6 +123,42 @@ export function PersonNameDialog({
             </p>
           </div>
 
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-2">
+              <Label htmlFor="person-vpn">Usuario VPN</Label>
+              <Input
+                id="person-vpn"
+                name="vpnUsername"
+                value={vpnUsername}
+                onChange={(event) => {
+                  setVpnUsername(event.target.value)
+                  setError(null)
+                }}
+                placeholder="Ej. sol-mvillacorta"
+                autoComplete="off"
+                maxLength={100}
+                disabled={submitting}
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="person-ip">IP fija (sin VPN)</Label>
+              <Input
+                id="person-ip"
+                name="sourceIp"
+                value={sourceIp}
+                onChange={(event) => {
+                  setSourceIp(event.target.value)
+                  setError(null)
+                }}
+                placeholder="Ej. 10.4.24.18"
+                autoComplete="off"
+                maxLength={45}
+                disabled={submitting}
+              />
+            </div>
+          </div>
+
           {error ? (
             <p role="alert" className="text-sm text-destructive">
               {error}
@@ -118,7 +176,7 @@ export function PersonNameDialog({
             </Button>
             <Button
               type="submit"
-              disabled={submitting || unchanged}
+              disabled={submitting || !isValid || unchanged}
             >
               {submitting
                 ? 'Guardando…'

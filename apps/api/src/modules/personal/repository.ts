@@ -5,6 +5,8 @@ export type PersonRow = {
   id: number
   sourceId: number | null
   name: string
+  vpnUsername: string | null
+  sourceIp: string | null
   isActive: number
   version: number
   createdAt: string
@@ -15,6 +17,8 @@ const PERSON_COLUMNS = `
   id,
   source_id AS sourceId,
   name,
+  vpn_username AS vpnUsername,
+  source_ip AS sourceIp,
   is_active AS isActive,
   version,
   created_at AS createdAt,
@@ -33,11 +37,16 @@ export function listPeople(
       `SELECT ${PERSON_COLUMNS}
          FROM personal_qa
         WHERE (? = 1 OR is_active = 1)
-          AND (? = '' OR normalize_text(name) LIKE ? ESCAPE '\\')`,
+          AND (? = ''
+            OR normalize_text(name) LIKE ? ESCAPE '\\'
+            OR normalize_text(COALESCE(vpn_username, '')) LIKE ? ESCAPE '\\'
+            OR normalize_text(COALESCE(source_ip, '')) LIKE ? ESCAPE '\\')`,
     )
     .all(
       input.includeInactive ? 1 : 0,
       search === '' ? '' : pattern,
+      pattern,
+      pattern,
       pattern,
     ) as PersonRow[]
 
@@ -61,15 +70,26 @@ export function findPersonById(
 
 export function insertPerson(
   db: DatabaseSync,
-  input: { name: string; now: string },
+  input: {
+    name: string
+    vpnUsername?: string | null
+    sourceIp?: string | null
+    now: string
+  },
 ): number {
   const result = db
     .prepare(
       `INSERT INTO personal_qa
-        (source_id, name, is_active, version, created_at, updated_at)
-       VALUES (NULL, ?, 1, 1, ?, ?)`,
+        (source_id, name, vpn_username, source_ip, is_active, version, created_at, updated_at)
+       VALUES (NULL, ?, ?, ?, 1, 1, ?, ?)`,
     )
-    .run(input.name, input.now, input.now)
+    .run(
+      input.name,
+      input.vpnUsername ?? null,
+      input.sourceIp ?? null,
+      input.now,
+      input.now,
+    )
   return Number(result.lastInsertRowid)
 }
 
@@ -78,17 +98,27 @@ export function updatePerson(
   input: {
     personId: number
     name?: string
+    vpnUsername?: string | null
+    sourceIp?: string | null
     isActive?: boolean
     expectedVersion: number
     now: string
   },
 ): boolean {
   const sets: string[] = []
-  const values: Array<string | number> = []
+  const values: Array<string | number | null> = []
 
   if (input.name !== undefined) {
     sets.push('name = ?')
     values.push(input.name)
+  }
+  if (input.vpnUsername !== undefined) {
+    sets.push('vpn_username = ?')
+    values.push(input.vpnUsername)
+  }
+  if (input.sourceIp !== undefined) {
+    sets.push('source_ip = ?')
+    values.push(input.sourceIp)
   }
   if (input.isActive !== undefined) {
     sets.push('is_active = ?')
@@ -110,11 +140,24 @@ export function updatePerson(
 
 export function insertSeedPerson(
   db: DatabaseSync,
-  input: { sourceId: number; name: string; now: string },
+  input: {
+    sourceId: number
+    name: string
+    vpnUsername?: string | null
+    sourceIp?: string | null
+    now: string
+  },
 ): void {
   db.prepare(
     `INSERT OR IGNORE INTO personal_qa
-      (source_id, name, is_active, version, created_at, updated_at)
-     VALUES (?, ?, 1, 1, ?, ?)`,
-  ).run(input.sourceId, input.name, input.now, input.now)
+      (source_id, name, vpn_username, source_ip, is_active, version, created_at, updated_at)
+     VALUES (?, ?, ?, ?, 1, 1, ?, ?)`,
+  ).run(
+    input.sourceId,
+    input.name,
+    input.vpnUsername ?? null,
+    input.sourceIp ?? null,
+    input.now,
+    input.now,
+  )
 }

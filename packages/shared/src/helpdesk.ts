@@ -52,6 +52,26 @@ export type HelpdeskSyncResult = {
 
 export type HelpdeskDateSort = 'date_desc' | 'date_asc'
 
+export type HelpdeskCreatedAccessSummary = {
+  id: number
+  address: string
+  port: number
+  portEnd: number
+  protocol: 'tcp' | 'udp' | 'both' | null
+  ticketReference: string
+}
+
+export type HelpdeskAccessSyncResult = {
+  excelsProcessed: number
+  excelsSkipped: number
+  rulesParsed: number
+  accessesCreated: number
+  createdAccesses: HelpdeskCreatedAccessSummary[]
+  assignmentsCreated: number
+  assignmentsUpdated: number
+  unmatchedUsers: string[]
+}
+
 export type UpdateHelpdeskSyncSettingsInput = {
   autoSyncEnabled: boolean
   intervalMinutes?: number

@@ -272,6 +272,78 @@ export function listCachedAttachmentKeys(
     .all() as Array<{ reference: string; sourceId: string; storagePath: string }>
 }
 
+export type HelpdeskExcelCandidate = {
+  attachmentId: number
+  ticketReference: string
+  ticketStatus: string
+  reportedAt: string | null
+  storagePath: string | null
+}
+
+export function listExcelAttachmentsForFirewallSync(
+  db: DatabaseSync,
+  options: { includeProcessed: boolean },
+): HelpdeskExcelCandidate[] {
+  return db
+    .prepare(
+      `SELECT a.id AS attachmentId,
+              t.reference AS ticketReference,
+              t.status AS ticketStatus,
+              t.reported_at AS reportedAt,
+              a.storage_path AS storagePath
+         FROM helpdesk_attachments a
+         JOIN helpdesk_tickets t ON t.id = a.ticket_id
+         LEFT JOIN helpdesk_firewall_imports f ON f.attachment_id = a.id
+        WHERE a.storage_path IS NOT NULL
+          AND (
+            lower(COALESCE(a.content_type, '')) LIKE '%spreadsheet%'
+            OR lower(COALESCE(a.content_type, '')) LIKE '%excel%'
+            OR lower(a.file_name) LIKE '%.xlsx'
+          )
+          AND (? = 1 OR f.attachment_id IS NULL)
+        ORDER BY t.reported_at ASC, a.id ASC`,
+    )
+    .all(options.includeProcessed ? 1 : 0) as HelpdeskExcelCandidate[]
+}
+
+export function markFirewallAttachmentProcessed(
+  db: DatabaseSync,
+  input: {
+    attachmentId: number
+    ticketReference: string
+    processedAt: string
+    rulesParsed: number
+    assignmentsCreated: number
+    assignmentsUpdated: number
+    accessesCreated: number
+    unmatchedUsers: string[]
+  },
+): void {
+  db.prepare(
+    `INSERT INTO helpdesk_firewall_imports
+      (attachment_id, ticket_reference, processed_at, rules_parsed,
+       assignments_created, assignments_updated, accesses_created, unmatched_users_json)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (attachment_id) DO UPDATE SET
+       ticket_reference = excluded.ticket_reference,
+       processed_at = excluded.processed_at,
+       rules_parsed = excluded.rules_parsed,
+       assignments_created = excluded.assignments_created,
+       assignments_updated = excluded.assignments_updated,
+       accesses_created = excluded.accesses_created,
+       unmatched_users_json = excluded.unmatched_users_json`,
+  ).run(
+    input.attachmentId,
+    input.ticketReference,
+    input.processedAt,
+    input.rulesParsed,
+    input.assignmentsCreated,
+    input.assignmentsUpdated,
+    input.accessesCreated,
+    JSON.stringify(input.unmatchedUsers),
+  )
+}
+
 export function findAttachmentById(
   db: DatabaseSync,
   attachmentId: number,

@@ -31,8 +31,11 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { errorMessage } from '@/lib/format'
+import { RefreshCw } from 'lucide-react'
 import {
   requestOverview,
+  requestSyncAssignmentsFromHelpdesk,
+  type HelpdeskAccessSyncResult,
   type OverviewFilter,
   type OverviewKpis,
   type OverviewResponse,
@@ -104,6 +107,11 @@ export function AccessesQaPage() {
   const [loadedQuery, setLoadedQuery] = useState<LoadedQuery | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
+  const [syncingHelpdesk, setSyncingHelpdesk] = useState(false)
+  const [syncResult, setSyncResult] = useState<HelpdeskAccessSyncResult | null>(
+    null,
+  )
+  const [syncError, setSyncError] = useState<string | null>(null)
 
   const loading =
     loadedQuery === null ||
@@ -155,6 +163,26 @@ export function AccessesQaPage() {
     setReloadKey((key) => key + 1)
   }
 
+  const handleSyncFromHelpdesk = async () => {
+    setSyncingHelpdesk(true)
+    setSyncError(null)
+    setSyncResult(null)
+    try {
+      const result = await requestSyncAssignmentsFromHelpdesk()
+      setSyncResult(result)
+      reload()
+    } catch (caught) {
+      setSyncError(
+        errorMessage(
+          caught,
+          'No se pudo actualizar desde los adjuntos de Mesa de Ayuda.',
+        ),
+      )
+    } finally {
+      setSyncingHelpdesk(false)
+    }
+  }
+
   const clearFilters = () => {
     setSearchQuery('')
     setSearch('')
@@ -186,7 +214,63 @@ export function AccessesQaPage() {
             de vencimiento.
           </p>
         </div>
+        {canManage ? (
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => void handleSyncFromHelpdesk()}
+            disabled={syncingHelpdesk}
+          >
+            <RefreshCw className="mr-1.5 size-3.5" aria-hidden="true" />
+            {syncingHelpdesk
+              ? 'Sincronizando…'
+              : 'Sincronizar desde Mesa de Ayuda'}
+          </Button>
+        ) : null}
       </div>
+
+      {syncError ? (
+        <Alert variant="destructive">
+          <AlertTitle>No se pudo sincronizar desde Mesa de Ayuda</AlertTitle>
+          <AlertDescription>{syncError}</AlertDescription>
+        </Alert>
+      ) : null}
+
+      {syncResult ? (
+        <Alert>
+          <AlertTitle>Sincronización desde Mesa de Ayuda completada</AlertTitle>
+          <AlertDescription className="space-y-2">
+            <p className="tabular-nums">
+              {syncResult.excelsProcessed} Excels procesados ·{' '}
+              {syncResult.assignmentsCreated} asignaciones creadas ·{' '}
+              {syncResult.assignmentsUpdated} renovadas ·{' '}
+              {syncResult.accessesCreated} accesos nuevos creados.
+            </p>
+            {syncResult.createdAccesses.length > 0 ? (
+              <div className="space-y-1">
+                <p className="text-xs font-medium text-foreground">
+                  Destinos nuevos agregados al{' '}
+                  <Link to="/accesos" className="text-primary underline">
+                    catálogo de Accesos
+                  </Link>{' '}
+                  (sin detalle aún):
+                </p>
+                <ul className="list-disc pl-5 text-xs font-mono">
+                  {syncResult.createdAccesses.map((acc) => (
+                    <li key={acc.id}>
+                      {acc.address}:
+                      {acc.port === acc.portEnd
+                        ? acc.port
+                        : `${acc.port}-${acc.portEnd}`}{' '}
+                      ({acc.ticketReference})
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+          </AlertDescription>
+        </Alert>
+      ) : null}
 
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         {KPIS.map((kpi) => {

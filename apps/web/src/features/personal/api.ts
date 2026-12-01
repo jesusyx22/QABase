@@ -4,6 +4,8 @@ export type Person = {
   id: number
   sourceId: number | null
   name: string
+  vpnUsername?: string | null
+  sourceIp?: string | null
   isActive: boolean
   version: number
   createdAt: string
@@ -26,6 +28,8 @@ export type PersonListInput = {
 
 export type PersonChanges = {
   name?: string
+  vpnUsername?: string | null
+  sourceIp?: string | null
   isActive?: boolean
   version: number
 }
@@ -44,10 +48,13 @@ export function requestPeople(input: PersonListInput): Promise<Person[]> {
   return apiFetch<Person[]>(`/api/personal${query === '' ? '' : `?${query}`}`)
 }
 
-export function createPerson(name: string): Promise<Person> {
+export function createPerson(
+  name: string,
+  extra?: { vpnUsername?: string | null; sourceIp?: string | null },
+): Promise<Person> {
   return apiFetch<Person>('/api/personal', {
     method: 'POST',
-    body: JSON.stringify({ name }),
+    body: JSON.stringify(extra ? { name, ...extra } : { name }),
   })
 }
 

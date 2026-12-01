@@ -3,16 +3,19 @@ import type { PersonHistoryEvent } from './api'
 const ACTION_LABELS: Record<string, string> = {
   'personal.created': 'Alta',
   'personal.renamed': 'Renombrado',
+  'personal.network_updated': 'Acceso VPN / IP actualizado',
   'personal.deactivated': 'Desactivado',
   'personal.reactivated': 'Reactivado',
 }
 
 const FIELD_LABELS: Record<string, string> = {
   name: 'Nombre',
+  vpnUsername: 'Usuario VPN',
+  sourceIp: 'IP fija',
   isActive: 'Estado',
 }
 
-const FIELD_ORDER = ['name', 'isActive']
+const FIELD_ORDER = ['name', 'vpnUsername', 'sourceIp', 'isActive']
 
 export function historyActionLabel(action: string): string {
   return ACTION_LABELS[action] ?? action

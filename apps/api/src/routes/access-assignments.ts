@@ -11,6 +11,7 @@ import {
   listQaOverview,
   updateAssignmentDetails,
 } from '../modules/access-assignments/service'
+import { syncAccessAssignmentsFromHelpdeskExcels } from '../modules/helpdesk/firewall-sync'
 
 const overviewSchema = {
   querystring: {
@@ -185,4 +186,13 @@ export function registerAccessAssignmentRoutes(
       return listAssignmentHistory(options.db, params.id)
     },
   )
+
+  app.post('/api/access-assignments/sync-from-helpdesk', async (request) => {
+    const auth = requirePermission(request, 'accesos.gestionar')
+    return syncAccessAssignmentsFromHelpdeskExcels(options.db, {
+      now: options.clock(),
+      actor: actorFromSession(auth),
+      force: true,
+    })
+  })
 }

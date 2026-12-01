@@ -1,3 +1,4 @@
+import { isIP } from 'node:net'
 import type { DatabaseSync } from 'node:sqlite'
 import { insertAuditEvent, listAuditEvents } from '../../core/audit'
 import { conflict, invalidInput, notFound } from '../../core/errors'
@@ -15,6 +16,8 @@ export type Person = {
   id: number
   sourceId: number | null
   name: string
+  vpnUsername: string | null
+  sourceIp: string | null
   isActive: boolean
   version: number
   createdAt: string
@@ -41,6 +44,8 @@ function toPerson(row: PersonRow): Person {
     id: row.id,
     sourceId: row.sourceId,
     name: row.name,
+    vpnUsername: row.vpnUsername,
+    sourceIp: row.sourceIp,
     isActive: row.isActive === 1,
     version: row.version,
     createdAt: row.createdAt,
@@ -52,6 +57,34 @@ function normalizeName(name: string): string {
   const trimmed = name.trim()
   if (trimmed.length < 1 || trimmed.length > 200) {
     throw invalidInput('El nombre debe tener entre 1 y 200 caracteres.')
+  }
+  return trimmed
+}
+
+function normalizeVpnUsername(value: string | null | undefined): string | null {
+  if (value === undefined || value === null) {
+    return null
+  }
+  const trimmed = value.trim().toLowerCase()
+  if (trimmed === '') {
+    return null
+  }
+  if (trimmed.length > 100) {
+    throw invalidInput('El usuario VPN no puede superar 100 caracteres.')
+  }
+  return trimmed
+}
+
+function normalizeSourceIp(value: string | null | undefined): string | null {
+  if (value === undefined || value === null) {
+    return null
+  }
+  const trimmed = value.trim()
+  if (trimmed === '') {
+    return null
+  }
+  if (isIP(trimmed) === 0) {
+    throw invalidInput('La IP fija debe ser una dirección IPv4 o IPv6 válida.')
   }
   return trimmed
 }
@@ -103,15 +136,29 @@ export function listPersonOptions(
 export function createPerson(
   db: DatabaseSync,
   actor: Actor,
-  input: { name: string; now: Date },
+  input: {
+    name: string
+    vpnUsername?: string | null
+    sourceIp?: string | null
+    now: Date
+  },
 ): Person {
   const name = normalizeName(input.name)
+  const vpnUsername = normalizeVpnUsername(input.vpnUsername)
+  const sourceIp = normalizeSourceIp(input.sourceIp)
   const timestamp = input.now.toISOString()
 
   return inTransaction(db, () => {
-    const personId = insertPerson(db, { name, now: timestamp })
+    const personId = insertPerson(db, {
+      name,
+      vpnUsername,
+      sourceIp,
+      now: timestamp,
+    })
     audit(db, actor, 'personal.created', personId, input.now, undefined, {
       name,
+      vpnUsername,
+      sourceIp,
       isActive: true,
     })
     return toPerson(findPersonById(db, personId)!)
@@ -124,6 +171,8 @@ export function updatePersonDetails(
   personId: number,
   input: {
     name?: string
+    vpnUsername?: string | null
+    sourceIp?: string | null
     isActive?: boolean
     version: number
     now: Date
@@ -133,16 +182,34 @@ export function updatePersonDetails(
   if (!person) {
     throw notFound('La persona no existe.')
   }
-  if (input.name === undefined && input.isActive === undefined) {
+  if (
+    input.name === undefined &&
+    input.vpnUsername === undefined &&
+    input.sourceIp === undefined &&
+    input.isActive === undefined
+  ) {
     throw invalidInput('No hay cambios para guardar.')
   }
 
   const name =
     input.name === undefined ? person.name : normalizeName(input.name)
+  const vpnUsername =
+    input.vpnUsername === undefined
+      ? person.vpnUsername
+      : normalizeVpnUsername(input.vpnUsername)
+  const sourceIp =
+    input.sourceIp === undefined
+      ? person.sourceIp
+      : normalizeSourceIp(input.sourceIp)
   const isActive =
     input.isActive === undefined ? person.isActive === 1 : input.isActive
 
-  if (name === person.name && isActive === (person.isActive === 1)) {
+  if (
+    name === person.name &&
+    vpnUsername === person.vpnUsername &&
+    sourceIp === person.sourceIp &&
+    isActive === (person.isActive === 1)
+  ) {
     throw invalidInput('No hay cambios para guardar.')
   }
 
@@ -150,6 +217,8 @@ export function updatePersonDetails(
     const updated = updatePerson(db, {
       personId,
       name,
+      vpnUsername,
+      sourceIp,
       isActive,
       expectedVersion: input.version,
       now: input.now.toISOString(),
@@ -159,9 +228,27 @@ export function updatePersonDetails(
     }
 
     if (name !== person.name) {
-      audit(db, actor, 'personal.renamed', personId, input.now, {
-        name: person.name,
-      }, { name })
+      audit(
+        db,
+        actor,
+        'personal.renamed',
+        personId,
+        input.now,
+        { name: person.name },
+        { name },
+      )
+    }
+
+    if (vpnUsername !== person.vpnUsername || sourceIp !== person.sourceIp) {
+      audit(
+        db,
+        actor,
+        'personal.network_updated',
+        personId,
+        input.now,
+        { vpnUsername: person.vpnUsername, sourceIp: person.sourceIp },
+        { vpnUsername, sourceIp },
+      )
     }
 
     if (isActive !== (person.isActive === 1)) {

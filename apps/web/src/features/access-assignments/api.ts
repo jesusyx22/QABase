@@ -1,4 +1,7 @@
+import type { HelpdeskAccessSyncResult } from '@qabase/shared'
 import { apiFetch } from '@/lib/api'
+
+export type { HelpdeskAccessSyncResult }
 
 export type AssignmentState = 'current' | 'expiring' | 'expired'
 export type AssignmentUrgency = 'ok' | 'warning' | 'critical' | 'expired'
@@ -34,6 +37,7 @@ export type AssignmentView = {
     updatedAt: string
   }
   expiresOn: string
+  sourceTicketReference?: string | null
   state: AssignmentState
   urgency: AssignmentUrgency
   daysRemaining: number
@@ -197,5 +201,12 @@ export function requestAssignmentHistory(
 ): Promise<AssignmentHistoryEvent[]> {
   return apiFetch<AssignmentHistoryEvent[]>(
     `/api/access-assignments/${id}/history`,
+  )
+}
+
+export function requestSyncAssignmentsFromHelpdesk(): Promise<HelpdeskAccessSyncResult> {
+  return apiFetch<HelpdeskAccessSyncResult>(
+    '/api/access-assignments/sync-from-helpdesk',
+    { method: 'POST' },
   )
 }

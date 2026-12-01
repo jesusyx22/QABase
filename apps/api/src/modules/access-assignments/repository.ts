@@ -23,6 +23,7 @@ export type AssignmentRow = {
   accessCreatedAt: string
   accessUpdatedAt: string
   expiresOn: string
+  sourceTicketReference: string | null
   version: number
   createdAt: string
   updatedAt: string
@@ -47,6 +48,7 @@ const ASSIGNMENT_COLUMNS = `
   a.created_at AS accessCreatedAt,
   a.updated_at AS accessUpdatedAt,
   aa.expires_on AS expiresOn,
+  aa.source_ticket_reference AS sourceTicketReference,
   aa.version,
   aa.created_at AS createdAt,
   aa.updated_at AS updatedAt
@@ -138,19 +140,21 @@ export function insertAssignment(
     personId: number
     accessId: number
     expiresOn: string
+    sourceTicketReference?: string | null
     now: string
   },
 ): number {
   const result = db
     .prepare(
       `INSERT INTO access_assignments
-        (access_id, person_id, expires_on, version, created_at, updated_at)
-       VALUES (?, ?, ?, 1, ?, ?)`,
+        (access_id, person_id, expires_on, source_ticket_reference, version, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 1, ?, ?)`,
     )
     .run(
       input.accessId,
       input.personId,
       input.expiresOn,
+      input.sourceTicketReference ?? null,
       input.now,
       input.now,
     )
@@ -186,4 +190,28 @@ export function updateAssignment(
     )
 
   return Number(result.changes) === 1
+}
+
+export function updateAssignmentExpiryFromHelpdesk(
+  db: DatabaseSync,
+  input: {
+    assignmentId: number
+    expiresOn: string
+    sourceTicketReference: string
+    now: string
+  },
+): void {
+  db.prepare(
+    `UPDATE access_assignments
+        SET expires_on = ?,
+            source_ticket_reference = ?,
+            version = version + 1,
+            updated_at = ?
+      WHERE id = ?`,
+  ).run(
+    input.expiresOn,
+    input.sourceTicketReference,
+    input.now,
+    input.assignmentId,
+  )
 }

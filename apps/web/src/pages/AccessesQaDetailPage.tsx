@@ -292,6 +292,11 @@ export function AccessesQaDetailPage() {
                                     assignment.access.portEnd,
                                   )}
                                 </div>
+                                {assignment.sourceTicketReference ? (
+                                  <div className="text-xs text-muted-foreground">
+                                    Origen: {assignment.sourceTicketReference}
+                                  </div>
+                                ) : null}
                                 {!assignment.access.isActive ? (
                                   <Badge
                                     variant="outline"
@@ -416,6 +421,11 @@ export function AccessesQaDetailPage() {
                                     assignment.access.portEnd,
                                   )}
                                 </div>
+                                {assignment.sourceTicketReference ? (
+                                  <div className="text-xs text-muted-foreground">
+                                    Origen: {assignment.sourceTicketReference}
+                                  </div>
+                                ) : null}
                                 {!assignment.access.isActive ? (
                                   <Badge
                                     variant="outline"

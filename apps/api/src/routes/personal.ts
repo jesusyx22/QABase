@@ -16,7 +16,11 @@ const createPersonSchema = {
     type: 'object',
     additionalProperties: false,
     required: ['name'],
-    properties: { name: { type: 'string', minLength: 1, maxLength: 200 } },
+    properties: {
+      name: { type: 'string', minLength: 1, maxLength: 200 },
+      vpnUsername: { type: ['string', 'null'], maxLength: 100 },
+      sourceIp: { type: ['string', 'null'], maxLength: 45 },
+    },
   },
 } as const
 
@@ -32,6 +36,8 @@ const updatePersonSchema = {
     required: ['version'],
     properties: {
       name: { type: 'string', minLength: 1, maxLength: 200 },
+      vpnUsername: { type: ['string', 'null'], maxLength: 100 },
+      sourceIp: { type: ['string', 'null'], maxLength: 45 },
       isActive: { type: 'boolean' },
       version: { type: 'integer', minimum: 1 },
     },
@@ -75,9 +81,15 @@ export function registerPersonalRoutes(
     { schema: createPersonSchema },
     async (request, reply) => {
       const auth = requirePermission(request, 'personal.gestionar')
-      const body = request.body as { name: string }
+      const body = request.body as {
+        name: string
+        vpnUsername?: string | null
+        sourceIp?: string | null
+      }
       const person = createPerson(options.db, actorFromSession(auth), {
         name: body.name,
+        vpnUsername: body.vpnUsername,
+        sourceIp: body.sourceIp,
         now: options.clock(),
       })
       return reply.code(201).send(person)
@@ -92,6 +104,8 @@ export function registerPersonalRoutes(
       const params = request.params as { id: number }
       const body = request.body as {
         name?: string
+        vpnUsername?: string | null
+        sourceIp?: string | null
         isActive?: boolean
         version: number
       }
