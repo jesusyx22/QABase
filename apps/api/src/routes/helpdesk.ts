@@ -123,8 +123,22 @@ export function registerHelpdeskRoutes(
 ): void {
   app.get('/api/helpdesk/tickets', async (request) => {
     requirePermission(request, 'mesa.ver')
-    const query = request.query as { q?: string }
-    return listTicketViews(options.db, query.q ?? '')
+    const query = request.query as {
+      q?: string
+      status?: string
+      analyst?: string
+      dateFrom?: string
+      dateTo?: string
+      sort?: string
+    }
+    return listTicketViews(options.db, {
+      search: query.q ?? '',
+      status: query.status,
+      analyst: query.analyst,
+      dateFrom: query.dateFrom,
+      dateTo: query.dateTo,
+      sort: query.sort === 'date_asc' ? 'date_asc' : 'date_desc',
+    })
   })
 
   app.get('/api/helpdesk/sync-status', async (request) => {

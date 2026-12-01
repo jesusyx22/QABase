@@ -50,6 +50,8 @@ export type HelpdeskSyncResult = {
   syncStatus: HelpdeskSyncStatus
 }
 
+export type HelpdeskDateSort = 'date_desc' | 'date_asc'
+
 export type UpdateHelpdeskSyncSettingsInput = {
   autoSyncEnabled: boolean
   intervalMinutes?: number

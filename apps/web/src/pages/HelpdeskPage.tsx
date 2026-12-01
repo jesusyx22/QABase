@@ -1,5 +1,13 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Paperclip, Pause, Play, RefreshCw } from 'lucide-react'
+import { type HelpdeskDateSort } from '@qabase/shared'
+import {
+  ArrowDown,
+  ArrowUp,
+  Paperclip,
+  Pause,
+  Play,
+  RefreshCw,
+} from 'lucide-react'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -46,6 +54,11 @@ const INTERVAL_OPTIONS = [
   { value: '60', label: 'Cada 60 min' },
 ]
 
+const SORT_OPTIONS = [
+  { value: 'date_desc', label: 'Más recientes primero' },
+  { value: 'date_asc', label: 'Más antiguos primero' },
+]
+
 function syncLabel(status: HelpdeskSyncStatus | null): string {
   if (!status) {
     return 'Consultando estado de sincronización…'
@@ -68,6 +81,10 @@ function syncLabel(status: HelpdeskSyncStatus | null): string {
 export function HelpdeskPage() {
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
+  const [analystFilter, setAnalystFilter] = useState('all')
+  const [dateFrom, setDateFrom] = useState('')
+  const [dateTo, setDateTo] = useState('')
+  const [dateSort, setDateSort] = useState<HelpdeskDateSort>('date_desc')
   const [tickets, setTickets] = useState<HelpdeskTicket[]>([])
   const [syncStatus, setSyncStatus] = useState<HelpdeskSyncStatus | null>(null)
   const [loading, setLoading] = useState(true)
@@ -110,6 +127,27 @@ export function HelpdeskPage() {
     }
   }, [query, reload])
 
+  // Refresco silencioso para reflejar ejecuciones del auto-sync en segundo plano.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        setReload((value) => value + 1)
+      }
+    }, 60_000)
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        setReload((value) => value + 1)
+      }
+    }
+
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [])
+
   const statusOptions = useMemo(() => {
     const unique = new Map<string, string>()
     for (const ticket of tickets) {
@@ -126,12 +164,66 @@ export function HelpdeskPage() {
     ]
   }, [tickets])
 
-  const filteredTickets = useMemo(() => {
-    if (statusFilter === 'all') {
-      return tickets
+  const analystOptions = useMemo(() => {
+    const unique = new Set<string>()
+    for (const ticket of tickets) {
+      const analyst = ticket.analyst?.trim()
+      if (analyst) {
+        unique.add(analyst)
+      }
     }
-    return tickets.filter((ticket) => ticket.status === statusFilter)
-  }, [tickets, statusFilter])
+    const sorted = Array.from(unique).sort((a, b) => a.localeCompare(b, 'es'))
+    return [
+      { value: 'all', label: 'Todos los analistas' },
+      ...sorted.map((analyst) => ({ value: analyst, label: analyst })),
+    ]
+  }, [tickets])
+
+  const filteredTickets = useMemo(() => {
+    const filtered = tickets.filter((ticket) => {
+      if (statusFilter !== 'all' && ticket.status !== statusFilter) {
+        return false
+      }
+      if (analystFilter !== 'all' && (ticket.analyst ?? '') !== analystFilter) {
+        return false
+      }
+      const dateOnly = ticket.reportedAt?.slice(0, 10) ?? ''
+      if (dateFrom !== '' && (dateOnly === '' || dateOnly < dateFrom)) {
+        return false
+      }
+      if (dateTo !== '' && (dateOnly === '' || dateOnly > dateTo)) {
+        return false
+      }
+      return true
+    })
+
+    return [...filtered].sort((a, b) => {
+      const dateA = a.reportedAt?.slice(0, 10) ?? ''
+      const dateB = b.reportedAt?.slice(0, 10) ?? ''
+      if (dateA !== dateB) {
+        return dateSort === 'date_asc'
+          ? dateA.localeCompare(dateB)
+          : dateB.localeCompare(dateA)
+      }
+      return dateSort === 'date_asc' ? a.id - b.id : b.id - a.id
+    })
+  }, [tickets, statusFilter, analystFilter, dateFrom, dateTo, dateSort])
+
+  const hasFilters =
+    query.trim() !== '' ||
+    statusFilter !== 'all' ||
+    analystFilter !== 'all' ||
+    dateFrom !== '' ||
+    dateTo !== ''
+
+  const clearFilters = () => {
+    setQuery('')
+    setStatusFilter('all')
+    setAnalystFilter('all')
+    setDateFrom('')
+    setDateTo('')
+    setError(null)
+  }
 
   const handleSyncNow = async () => {
     setSyncing(true)
@@ -366,14 +458,15 @@ export function HelpdeskPage() {
         <CardHeader>
           <CardTitle>Requerimientos</CardTitle>
           <CardDescription>
-            Búsqueda local por referencia, asunto o analista.
+            Búsqueda y filtros locales por referencia, asunto, resumen, estatus,
+            analista y fecha.
           </CardDescription>
         </CardHeader>
 
         <CardContent className="space-y-4">
-          <div className="flex flex-wrap items-end gap-4">
-            <div className="w-full max-w-sm space-y-2">
-              <Label htmlFor="helpdesk-search">Buscar requerimientos</Label>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+            <div className="space-y-1.5 sm:col-span-2">
+              <Label htmlFor="helpdesk-search">Buscar</Label>
               <Input
                 id="helpdesk-search"
                 name="helpdesk-search"
@@ -384,12 +477,12 @@ export function HelpdeskPage() {
                   setQuery(event.target.value)
                   setError(null)
                 }}
-                placeholder="Referencia, asunto o analista"
+                placeholder="Referencia, asunto, resumen o analista"
                 autoComplete="off"
               />
             </div>
 
-            <div className="w-full sm:w-48 space-y-2">
+            <div className="space-y-1.5">
               <Label htmlFor="helpdesk-status-filter">Estatus</Label>
               <Select
                 items={statusOptions}
@@ -412,6 +505,87 @@ export function HelpdeskPage() {
                 </SelectContent>
               </Select>
             </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="helpdesk-analyst-filter">Analista</Label>
+              <Select
+                items={analystOptions}
+                value={analystFilter}
+                onValueChange={(value) => {
+                  if (value !== null) {
+                    setAnalystFilter(value)
+                  }
+                }}
+              >
+                <SelectTrigger id="helpdesk-analyst-filter" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {analystOptions.map((item) => (
+                    <SelectItem key={item.value} value={item.value}>
+                      {item.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="helpdesk-date-from">Fecha desde</Label>
+              <Input
+                id="helpdesk-date-from"
+                type="date"
+                value={dateFrom}
+                onChange={(event) => setDateFrom(event.target.value)}
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="helpdesk-date-to">Fecha hasta</Label>
+              <Input
+                id="helpdesk-date-to"
+                type="date"
+                value={dateTo}
+                onChange={(event) => setDateTo(event.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div className="w-full sm:w-56 space-y-1.5">
+              <Label htmlFor="helpdesk-date-sort">Orden por fecha</Label>
+              <Select
+                items={SORT_OPTIONS}
+                value={dateSort}
+                onValueChange={(value) => {
+                  if (value === 'date_asc' || value === 'date_desc') {
+                    setDateSort(value)
+                  }
+                }}
+              >
+                <SelectTrigger id="helpdesk-date-sort" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {SORT_OPTIONS.map((item) => (
+                    <SelectItem key={item.value} value={item.value}>
+                      {item.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            {hasFilters ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={clearFilters}
+              >
+                Limpiar filtros
+              </Button>
+            ) : null}
           </div>
 
           {error ? (
@@ -444,11 +618,27 @@ export function HelpdeskPage() {
             </div>
           ) : filteredTickets.length === 0 ? (
             <div className="space-y-1 py-8 text-center">
-              <p className="text-sm font-medium">Sin tickets sincronizados</p>
-              <p className="text-sm text-muted-foreground">
-                Pulsa Sincronizar ahora o espera al auto-sync para traer tus
-                requerimientos reportados.
+              <p className="text-sm font-medium">
+                {hasFilters
+                  ? 'Sin requerimientos que coincidan con los filtros'
+                  : 'Sin tickets sincronizados'}
               </p>
+              <p className="text-sm text-muted-foreground">
+                {hasFilters
+                  ? 'Ajusta la búsqueda, analista, estatus o rango de fechas.'
+                  : 'Pulsa Sincronizar ahora o espera al auto-sync para traer tus requerimientos reportados.'}
+              </p>
+              {hasFilters ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="mt-2"
+                  onClick={clearFilters}
+                >
+                  Limpiar filtros
+                </Button>
+              ) : null}
             </div>
           ) : (
             <Table aria-label="Requerimientos de Mesa de Ayuda">
@@ -459,7 +649,27 @@ export function HelpdeskPage() {
                   <TableHead>Estatus</TableHead>
                   <TableHead>Analista</TableHead>
                   <TableHead>Adjuntos</TableHead>
-                  <TableHead>Fecha de inicio</TableHead>
+                  <TableHead>
+                    <button
+                      type="button"
+                      className="inline-flex items-center gap-1 text-left font-medium hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                      onClick={() =>
+                        setDateSort((prev) =>
+                          prev === 'date_desc' ? 'date_asc' : 'date_desc',
+                        )
+                      }
+                      aria-label={`Ordenar por fecha de inicio (${
+                        dateSort === 'date_desc' ? 'más recientes' : 'más antiguos'
+                      })`}
+                    >
+                      Fecha de inicio
+                      {dateSort === 'date_desc' ? (
+                        <ArrowDown className="size-3.5" aria-hidden="true" />
+                      ) : (
+                        <ArrowUp className="size-3.5" aria-hidden="true" />
+                      )}
+                    </button>
+                  </TableHead>
                   <TableHead className="text-right">Acciones</TableHead>
                 </TableRow>
               </TableHeader>

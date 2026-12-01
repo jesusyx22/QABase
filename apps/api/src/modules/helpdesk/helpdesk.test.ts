@@ -174,14 +174,26 @@ describe('búsqueda y presentación', () => {
     )
   }
 
-  it('busca por referencia, asunto y analista; no por descripción', () => {
+  it('busca por referencia, asunto, resumen y analista, y filtra/ordena por fecha', () => {
     const db = createTestDatabase()
     seed(db)
 
     expect(listTicketViews(db, 'R-400')).toHaveLength(1)
     expect(listTicketViews(db, 'MUÑOZ')).toHaveLength(1)
     expect(listTicketViews(db, 'ana torres')).toHaveLength(1)
-    expect(listTicketViews(db, 'secreto')).toHaveLength(0)
+    expect(listTicketViews(db, 'secreto')).toHaveLength(2)
+    expect(
+      listTicketViews(db, { status: 'waiting', analyst: 'ana' }).map(
+        (t) => t.reference,
+      ),
+    ).toEqual(['R-401'])
+    expect(
+      listTicketViews(db, {
+        dateFrom: '2026-10-01',
+        dateTo: '2026-10-01',
+        sort: 'date_asc',
+      }).map((t) => t.reference),
+    ).toEqual(['R-400', 'R-401'])
 
     db.close()
   })
@@ -453,9 +465,10 @@ describe('cliente iTop, coordinador y scheduler', () => {
     db.close()
   })
 
-  it('extrae tickets y adjuntos vía export-v2 CSV con Content-Disposition', async () => {
+  it('extrae tickets y adjuntos vía export-v2 CSV y omite redescargar adjuntos cacheados', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'qabase-helpdesk-csv-'))
     const db = createTestDatabase()
+    let attachmentDownloads = 0
 
     const fetchMock: typeof fetch = async (input, init) => {
       const url = String(input)
@@ -498,6 +511,7 @@ describe('cliente iTop, coordinador y scheduler', () => {
         })
       }
       if (url.includes('ajax.document.php') && url.includes('id=36')) {
+        attachmentDownloads += 1
         return new Response(Uint8Array.from([37, 80, 68, 70]), {
           status: 200,
           headers: {
@@ -519,6 +533,7 @@ describe('cliente iTop, coordinador y scheduler', () => {
 
     const result = await coordinator.runSync({ manual: true })
     expect(result?.created).toBe(1)
+    expect(attachmentDownloads).toBe(1)
 
     const tickets = listTicketViews(db, '')
     expect(tickets[0]).toMatchObject({
@@ -532,6 +547,10 @@ describe('cliente iTop, coordinador y scheduler', () => {
       contentType: 'application/pdf',
       sizeBytes: 4,
     })
+
+    const secondSync = await coordinator.runSync({ manual: true })
+    expect(secondSync?.updated).toBe(1)
+    expect(attachmentDownloads).toBe(1)
 
     rmSync(dir, { recursive: true, force: true })
     db.close()

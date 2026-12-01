@@ -456,13 +456,14 @@ calculan bajo demanda; la UI refresca cada 10 s mientras la página está visibl
 
 ## 14. Verificación ejecutada
 
-`npm run verify` ejecutado en `dev` (2026-12-01 00:04 UTC) tras implementar la
-sincronización directa de Mesa de Ayuda (`R-*`, adjuntos inline/descarga, botón
-"Sincronizar ahora", auto-sync y circuit breaker, ADR 0016 y migración `013`):
+`npm run verify` ejecutado en `dev` (2026-12-01 17:17 UTC) tras optimizar la
+caché de adjuntos (126 requerimientos y 104 adjuntos sincronizados en real),
+ampliar búsqueda al resumen/descripción, agregar filtros por analista/estatus/fecha,
+ordenamiento por fecha y auto-refresco silencioso en UI:
 
 - `typecheck`: OK
 - `lint`: OK
-- `test`: 46 archivos, 360 pruebas, todas pasaron
+- `test`: 46 archivos, 362 pruebas, todas pasaron
 - `build`: OK
 - código de salida: 0
 
@@ -493,7 +494,6 @@ sincronización directa de Mesa de Ayuda (`R-*`, adjuntos inline/descarga, botó
 
 ## 16. Siguiente paso recomendado
 
-En `dev`: crear `data/helpdesk.env` a partir de
-`scripts/helpdesk-agent/helpdesk.env.example` con las credenciales de iTop y
-`HELPDESK_REQUESTER`, reiniciar QABase para aplicar la migración `013` y el
-nuevo build, y probar el botón **Sincronizar ahora** en Mesa de Ayuda.
+Reiniciar el proceso de QABase para cargar el build nuevo con caché de adjuntos,
+filtros completos y orden por fecha en `dev`. Cuando el usuario lo valide,
+integrar `dev` → `cert` → `main`.

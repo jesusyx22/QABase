@@ -41,12 +41,35 @@ const TICKET_COLUMNS = `
   last_imported_at AS lastSyncedAt
 `
 
+export type TicketListFilter = {
+  search?: string
+  status?: string
+  analyst?: string
+  dateFrom?: string
+  dateTo?: string
+  sort?: 'date_desc' | 'date_asc'
+}
+
 export function listTickets(
   db: DatabaseSync,
-  search: string,
+  filterOrSearch: string | TicketListFilter,
 ): TicketRow[] {
-  const trimmed = normalizeSearchText(search.trim())
+  const filter: TicketListFilter =
+    typeof filterOrSearch === 'string'
+      ? { search: filterOrSearch }
+      : filterOrSearch
+
+  const trimmed = normalizeSearchText((filter.search ?? '').trim())
   const pattern = `%${escapeLikePattern(trimmed)}%`
+  const status = (filter.status ?? '').trim()
+  const analyst = normalizeSearchText((filter.analyst ?? '').trim())
+  const analystPattern = `%${escapeLikePattern(analyst)}%`
+  const dateFrom = (filter.dateFrom ?? '').trim()
+  const dateTo = (filter.dateTo ?? '').trim()
+  const orderClause =
+    filter.sort === 'date_asc'
+      ? 'ORDER BY reported_at ASC, id ASC'
+      : 'ORDER BY reported_at DESC, id DESC'
 
   return db
     .prepare(
@@ -55,14 +78,28 @@ export function listTickets(
         WHERE (? = ''
           OR normalize_text(reference) LIKE ? ESCAPE '\\'
           OR normalize_text(subject) LIKE ? ESCAPE '\\'
+          OR normalize_text(COALESCE(description, '')) LIKE ? ESCAPE '\\'
           OR normalize_text(COALESCE(analyst, '')) LIKE ? ESCAPE '\\')
-        ORDER BY reported_at DESC, id DESC`,
+          AND (? = '' OR status = ?)
+          AND (? = '' OR normalize_text(COALESCE(analyst, '')) LIKE ? ESCAPE '\\')
+          AND (? = '' OR substr(COALESCE(reported_at, ''), 1, 10) >= ?)
+          AND (? = '' OR (reported_at IS NOT NULL AND substr(reported_at, 1, 10) <= ?))
+        ${orderClause}`,
     )
     .all(
       trimmed === '' ? '' : pattern,
       pattern,
       pattern,
       pattern,
+      pattern,
+      status,
+      status,
+      analyst,
+      analystPattern,
+      dateFrom,
+      dateFrom,
+      dateTo,
+      dateTo,
     ) as TicketRow[]
 }
 
@@ -218,6 +255,21 @@ export function findTicketIdByReference(
     .prepare('SELECT id FROM helpdesk_tickets WHERE reference = ?')
     .get(reference) as { id: number } | undefined
   return row?.id ?? null
+}
+
+export function listCachedAttachmentKeys(
+  db: DatabaseSync,
+): Array<{ reference: string; sourceId: string; storagePath: string }> {
+  return db
+    .prepare(
+      `SELECT t.reference AS reference,
+              a.source_id AS sourceId,
+              a.storage_path AS storagePath
+         FROM helpdesk_attachments a
+         JOIN helpdesk_tickets t ON t.id = a.ticket_id
+        WHERE a.storage_path IS NOT NULL`,
+    )
+    .all() as Array<{ reference: string; sourceId: string; storagePath: string }>
 }
 
 export function findAttachmentById(

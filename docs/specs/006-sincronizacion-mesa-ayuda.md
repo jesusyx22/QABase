@@ -91,7 +91,7 @@ Requiere sesión + CSRF + `mesa.ver`. Actualiza `autoSyncEnabled` e
 5. El estado de sincronización pasa de `never` a `success` con conteos.
 6. Un ticket que no viene en una ingesta posterior permanece en la copia local.
 7. La UI muestra la última sincronización y no ofrece importar archivos ni crear tickets.
-8. La búsqueda por referencia/asunto/analista y el detalle siguen funcionando.
+8. La búsqueda por referencia/asunto/resumen/analista, filtros por estatus/analista/fecha, orden por fecha y el detalle con adjuntos funcionan sin redescargar adjuntos ya cacheados.
 9. Ningún test ni comando del repo llama a la web institucional.
 10. El agente no imprime credenciales ni cookies.
 

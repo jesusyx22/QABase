@@ -7,6 +7,7 @@ import {
   listAttachments,
   listTickets,
   type AttachmentRow,
+  type TicketListFilter,
   type TicketRow,
 } from './repository'
 
@@ -83,9 +84,9 @@ function toTicketView(
 
 export function listTicketViews(
   db: DatabaseSync,
-  search: string,
+  filterOrSearch: string | TicketListFilter,
 ): TicketView[] {
-  const rows = listTickets(db, search)
+  const rows = listTickets(db, filterOrSearch)
   const attachmentsByTicket = listAllAttachmentsByTicketIds(
     db,
     rows.map((row) => row.id),

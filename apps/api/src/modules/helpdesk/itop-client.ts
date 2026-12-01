@@ -29,8 +29,12 @@ export type FetchedTicket = IngestTicket & {
   attachments?: FetchedAttachment[]
 }
 
+export type FetchUserRequestsOptions = {
+  knownAttachments?: ReadonlySet<string>
+}
+
 export type ItopClient = {
-  fetchUserRequests(): Promise<FetchedTicket[]>
+  fetchUserRequests(options?: FetchUserRequestsOptions): Promise<FetchedTicket[]>
   clearSession(): void
 }
 
@@ -913,6 +917,7 @@ const EXPORT_USER_REQUEST_FIELDS =
     origin: string,
     refByObjectId: Map<string, string>,
     collected: Map<string, FetchedTicket>,
+    knownAttachments?: ReadonlySet<string>,
   ): Promise<void> {
     if (refByObjectId.size === 0) return
 
@@ -934,6 +939,9 @@ const EXPORT_USER_REQUEST_FIELDS =
       if (!ticket) continue
 
       const sourceId = `att-${attRow.attachmentId}`
+      if (knownAttachments?.has(`${ref}::${sourceId}`)) {
+        continue
+      }
       const downloaded = await downloadAttachmentFromUrl(
         attRow.url,
         sourceId,
@@ -947,6 +955,7 @@ const EXPORT_USER_REQUEST_FIELDS =
   async function enrichTicketWithDetail(
     ticket: FetchedTicket,
     detailUrl: string,
+    knownAttachments?: ReadonlySet<string>,
   ): Promise<FetchedTicket> {
     try {
       const detail = await authenticatedGet(detailUrl, false)
@@ -961,6 +970,9 @@ const EXPORT_USER_REQUEST_FIELDS =
 
       const attachments: FetchedAttachment[] = []
       for (const link of links) {
+        if (knownAttachments?.has(`${ticket.reference}::${link.sourceId}`)) {
+          continue
+        }
         const downloaded = await downloadAttachmentFromUrl(
           link.url,
           link.sourceId,
@@ -980,7 +992,9 @@ const EXPORT_USER_REQUEST_FIELDS =
     }
   }
 
-  async function fetchUserRequests(): Promise<FetchedTicket[]> {
+  async function fetchUserRequests(
+    options?: FetchUserRequestsOptions,
+  ): Promise<FetchedTicket[]> {
     const origin = new URL(config.url).origin
     const oql = config.requester
       ? `SELECT UserRequest WHERE caller_id_friendlyname LIKE '%${escapeOqlString(config.requester)}%'`
@@ -1096,7 +1110,12 @@ const EXPORT_USER_REQUEST_FIELDS =
     }
 
     if (refByObjectId.size > 0) {
-      await fetchAttachmentsViaExport(origin, refByObjectId, collected)
+      await fetchAttachmentsViaExport(
+        origin,
+        refByObjectId,
+        collected,
+        options?.knownAttachments,
+      )
       return Array.from(collected.values())
     }
 
@@ -1104,7 +1123,13 @@ const EXPORT_USER_REQUEST_FIELDS =
     for (const ticket of collected.values()) {
       const detailUrl = detailLinks.get(ticket.reference)
       if (detailUrl) {
-        enriched.push(await enrichTicketWithDetail(ticket, detailUrl))
+        enriched.push(
+          await enrichTicketWithDetail(
+            ticket,
+            detailUrl,
+            options?.knownAttachments,
+          ),
+        )
       } else {
         enriched.push(ticket)
       }

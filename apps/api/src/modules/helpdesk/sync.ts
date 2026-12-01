@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join, resolve, sep } from 'node:path'
 import {
   DEFAULT_HELPDESK_INTERVAL_MINUTES,
@@ -25,6 +25,7 @@ import {
 import {
   findTicketIdByReference,
   getSyncStateRow,
+  listCachedAttachmentKeys,
   markSyncError,
   markSyncStarted,
   markSyncSuccess,
@@ -405,7 +406,13 @@ export function createHelpdeskSyncCoordinator(options: {
       if (manual && currentState.authBlocked) {
         client.clearSession()
       }
-      const tickets = await client.fetchUserRequests()
+      const knownAttachments = new Set<string>()
+      for (const cached of listCachedAttachmentKeys(options.db)) {
+        if (existsSync(cached.storagePath)) {
+          knownAttachments.add(`${cached.reference}::${cached.sourceId}`)
+        }
+      }
+      const tickets = await client.fetchUserRequests({ knownAttachments })
       const finishedAt = options.clock()
       const result = ingestTickets(
         options.db,

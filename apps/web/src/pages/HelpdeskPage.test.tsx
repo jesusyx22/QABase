@@ -207,6 +207,46 @@ describe('HelpdeskPage', () => {
     )
   })
 
+  it('filtra por rango de fecha y permite invertir el orden por fecha', async () => {
+    requestTicketsMock.mockResolvedValue([
+      summary,
+      {
+        ...summary,
+        id: 2,
+        reference: 'R-905',
+        subject: 'Ticket reciente',
+        analyst: 'ANA',
+        reportedAt: '2026-10-15T00:00:00.000Z',
+      },
+    ])
+
+    render(<HelpdeskPage />)
+
+    expect(await screen.findByText('R-905')).toBeInTheDocument()
+
+    const rowsDesc = screen.getAllByRole('row')
+    expect(rowsDesc[1]).toHaveTextContent('R-905')
+    expect(rowsDesc[2]).toHaveTextContent('R-900')
+
+    fireEvent.click(
+      screen.getByRole('button', { name: /Ordenar por fecha de inicio/ }),
+    )
+
+    const rowsAsc = screen.getAllByRole('row')
+    expect(rowsAsc[1]).toHaveTextContent('R-900')
+    expect(rowsAsc[2]).toHaveTextContent('R-905')
+
+    fireEvent.change(screen.getByLabelText('Fecha desde'), {
+      target: { value: '2026-10-10' },
+    })
+
+    expect(screen.queryByText('R-900')).not.toBeInTheDocument()
+    expect(screen.getByText('R-905')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Limpiar filtros' }))
+    expect(screen.getByText('R-900')).toBeInTheDocument()
+  })
+
   it('indica cuando el detalle no tiene adjuntos', async () => {
     requestTicketsMock.mockResolvedValue([
       { ...summary, description: null },
