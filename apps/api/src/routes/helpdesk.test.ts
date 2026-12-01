@@ -190,4 +190,38 @@ describe('rutas de mesa de ayuda directa y adjuntos', () => {
     expect(forcedDownloadHtml.statusCode).toBe(200)
     expect(forcedDownloadHtml.headers['content-disposition']).toMatch(/^attachment;/)
   })
+
+  it('envia nombre original UTF-8 y fallback ASCII en Content-Disposition', async () => {
+    const { app, db, dir, now } = await createHarness()
+    const session = await loginAsAdmin(app)
+
+    ingestTickets(
+      db,
+      [{ reference: 'R-921', subject: 'Con tilde', status: 'new' }],
+      now,
+    )
+    const xlsxPath = join(dir, 'regla.xlsx')
+    writeFileSync(xlsxPath, Buffer.from([80, 75, 3, 4]))
+
+    upsertAttachment(db, {
+      ticketId: 1,
+      sourceId: 'att-10',
+      fileName: 'Habilitación Firewall (Bus QA).xlsx',
+      contentType:
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      sizeBytes: 4,
+      storagePath: xlsxPath,
+      now: now.toISOString(),
+    })
+
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/helpdesk/attachments/1/download',
+      headers: { cookie: session.cookie },
+    })
+    expect(res.statusCode).toBe(200)
+    expect(res.headers['content-disposition']).toBe(
+      `attachment; filename="Habilitacion Firewall (Bus QA).xlsx"; filename*=UTF-8''Habilitaci%C3%B3n%20Firewall%20%28Bus%20QA%29.xlsx`,
+    )
+  })
 })

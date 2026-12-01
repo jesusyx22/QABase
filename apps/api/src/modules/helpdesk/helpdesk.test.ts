@@ -237,11 +237,12 @@ describe('búsqueda y presentación', () => {
   })
 })
 
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   createItopClient,
+  extractAttachmentNamesFromExportHtml,
   extractTicketsFromCsv,
   extractTicketsFromHtml,
   extractTicketsFromJson,
@@ -589,6 +590,98 @@ describe('cliente iTop, coordinador y scheduler', () => {
     await scheduler.tick()
     expect(calls).toBe(1)
 
+    db.close()
+  })
+
+  it('extrae nombres reales desde export-v2 format=html y refresca adjunto-* en disco', async () => {
+    const htmlExport = `
+      <table class="listResults"><tbody>
+        <tr>
+          <td><span title="Anexo::12818"><a href="/pages/UI.php?operation=details&class=Attachment&id=12818">UserRequest </a></span></td>
+          <td>Formato Habilitacion Firewall (QA) - Mvillacorta.xlsx (11.3KB / 2 <i class="fas fa-cloud-download-alt"></i>)<br/></td>
+        </tr>
+        <tr>
+          <td><span title="Anexo::12819"><a href="/pages/UI.php?operation=details&class=Attachment&id=12819">UserRequest </a></span></td>
+          <td>RE_ Solicitud de V.B. - Bus QA.eml (33.9KB / 0)<br/></td>
+        </tr>
+      </tbody></table>`
+    const parsedMap = extractAttachmentNamesFromExportHtml(htmlExport)
+    expect(parsedMap.get('12818')).toBe('Formato Habilitacion Firewall (QA) - Mvillacorta.xlsx')
+    expect(parsedMap.get('12819')).toBe('RE_ Solicitud de V.B. - Bus QA.eml')
+
+    const dir = mkdtempSync(join(tmpdir(), 'qabase-helpdesk-names-'))
+    const db = createTestDatabase()
+    let phase = 1
+
+    const fetchMock: typeof fetch = async (input, init) => {
+      const url = String(input)
+      if (url.endsWith('/pages/UI.php') && (!init?.method || init.method === 'GET')) {
+        return new Response(
+          '<form action="/pages/UI.php" method="post"><input name="auth_user" type="text"><input name="auth_pwd" type="password"></form>',
+          { status: 200, headers: { 'content-type': 'text/html', 'set-cookie': 'PHPSESSID=n1; Path=/' } },
+        )
+      }
+      if (url.endsWith('/pages/UI.php') && init?.method === 'POST') {
+        return new Response('<div>!Hola JESUS!</div>', { status: 200, headers: { 'content-type': 'text/html' } })
+      }
+      if (url.includes('export-v2.php') && url.includes('Attachment') && url.includes('format=csv')) {
+        return new Response(
+          [
+            '"Id (Clave Primaria)","Elemento","Clase de Elemento","Contenido"',
+            '12818,289159,"UserRequest",https://mesadeayuda.cajalosandes.pe/pages/ajax.document.php?operation=download_document&class=Attachment&id=12818&field=contents&s=abc&cache=86400',
+          ].join('\n'),
+          { status: 200, headers: { 'content-type': 'text/csv;charset=utf-8' } },
+        )
+      }
+      if (url.includes('export-v2.php') && url.includes('Attachment') && url.includes('format=html')) {
+        if (phase === 1) return new Response('error', { status: 500 })
+        return new Response(htmlExport, { status: 200, headers: { 'content-type': 'text/html;charset=utf-8' } })
+      }
+      if (url.includes('export-v2.php') && url.includes('UserRequest') && url.includes('format=csv')) {
+        return new Response(
+          [
+            '"Id (Clave Primaria)","Ref","Asunto","Estatus","Descripción","Reportado por","Organización","Grupo","Analista","Fecha de Inicio"',
+            '289159,"R-289174","Bus QA","Solucionado","Detalle","JESUS ARRATIA","HelpDesk_TI","Tec","JORGE","2026-11-30 09:00:00"',
+          ].join('\n'),
+          { status: 200, headers: { 'content-type': 'text/csv;charset=utf-8' } },
+        )
+      }
+      if (url.includes('ajax.document.php') && url.includes('id=12818')) {
+        const hasCache = url.includes('cache=86400')
+        const headers: Record<string, string> = {
+          'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        }
+        if (phase === 2 && !hasCache) {
+          headers['content-disposition'] = 'attachment; filename="Formato Habilitacion Firewall (QA) - Mvillacorta.xlsx"'
+        }
+        return new Response(Uint8Array.from([80, 75, 3, 4]), { status: 200, headers })
+      }
+      return new Response('Not found', { status: 404 })
+    }
+
+    const coordinator = createHelpdeskSyncCoordinator({
+      db,
+      clock: () => now,
+      getConfig: () => clientConfig({ requester: 'JESUS ARRATIA' }),
+      attachmentsDir: dir,
+      createClient: (cfg) => createItopClient(cfg, fetchMock),
+    })
+
+    await coordinator.runSync({ manual: true })
+    const placeholderFile = join(dir, 'R-289174', 'att-12818-adjunto-12818')
+    expect(existsSync(placeholderFile)).toBe(true)
+    expect(listTicketViews(db, '')[0]?.attachments[0]?.fileName).toBe('adjunto-12818')
+
+    phase = 2
+    await coordinator.runSync({ manual: true })
+    const updatedAtt = listTicketViews(db, '')[0]?.attachments[0]
+    expect(updatedAtt?.fileName).toBe('Formato Habilitacion Firewall (QA) - Mvillacorta.xlsx')
+    expect(existsSync(placeholderFile)).toBe(false)
+    expect(
+      existsSync(join(dir, 'R-289174', 'att-12818-Formato_Habilitacion_Firewall__QA__-_Mvillacorta.xlsx')),
+    ).toBe(true)
+
+    rmSync(dir, { recursive: true, force: true })
     db.close()
   })
 })

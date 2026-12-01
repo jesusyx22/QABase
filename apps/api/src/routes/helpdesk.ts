@@ -188,7 +188,23 @@ export function registerHelpdeskRoutes(
       }
 
       const stats = statSync(attachment.storagePath)
-      const fileName = attachment.fileName.replace(/["\\\r\n]/g, '_')
+      const safeRawName =
+        Array.from(attachment.fileName, (ch) => {
+          const code = ch.codePointAt(0) ?? 0
+          return code < 0x20 || code === 0x7f ? ' ' : ch
+        })
+          .join('')
+          .replace(/\s+/g, ' ')
+          .trim() || `adjunto-${params.id}`
+      const asciiFallback = safeRawName
+        .normalize('NFKD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^\x20-\x7e]/g, '_')
+        .replace(/["\\]/g, '_')
+      const utf8Encoded = encodeURIComponent(safeRawName).replace(
+        /['()*]/g,
+        (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`,
+      )
       const contentType =
         attachment.contentType ?? 'application/octet-stream'
       const disposition =
@@ -200,7 +216,10 @@ export function registerHelpdeskRoutes(
         .header('Content-Type', contentType)
         .header('Content-Length', String(stats.size))
         .header('X-Content-Type-Options', 'nosniff')
-        .header('Content-Disposition', `${disposition}; filename="${fileName}"`)
+        .header(
+          'Content-Disposition',
+          `${disposition}; filename="${asciiFallback}"; filename*=UTF-8''${utf8Encoded}`,
+        )
 
       return reply.send(createReadStream(attachment.storagePath))
     },

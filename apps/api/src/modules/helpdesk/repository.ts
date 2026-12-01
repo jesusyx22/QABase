@@ -259,17 +259,28 @@ export function findTicketIdByReference(
 
 export function listCachedAttachmentKeys(
   db: DatabaseSync,
-): Array<{ reference: string; sourceId: string; storagePath: string }> {
+): Array<{
+  reference: string
+  sourceId: string
+  fileName: string
+  storagePath: string
+}> {
   return db
     .prepare(
       `SELECT t.reference AS reference,
               a.source_id AS sourceId,
+              a.file_name AS fileName,
               a.storage_path AS storagePath
          FROM helpdesk_attachments a
          JOIN helpdesk_tickets t ON t.id = a.ticket_id
         WHERE a.storage_path IS NOT NULL`,
     )
-    .all() as Array<{ reference: string; sourceId: string; storagePath: string }>
+    .all() as Array<{
+    reference: string
+    sourceId: string
+    fileName: string
+    storagePath: string
+  }>
 }
 
 export type HelpdeskExcelCandidate = {

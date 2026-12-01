@@ -233,7 +233,7 @@ export function TicketDetailDialog({
                             ) : null}
                             <a
                               href={attachment.downloadUrl}
-                              download
+                              download={attachment.fileName}
                               className="inline-flex h-8 items-center gap-1.5 border border-border bg-background px-2.5 text-xs font-medium text-foreground hover:bg-muted"
                               aria-label={`Descargar ${attachment.fileName}`}
                             >

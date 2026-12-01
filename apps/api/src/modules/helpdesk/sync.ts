@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
-import { join, resolve, sep } from 'node:path'
+import { existsSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs'
+import { extname, join, resolve, sep } from 'node:path'
 import {
   DEFAULT_HELPDESK_INTERVAL_MINUTES,
   HELPDESK_MAX_INTERVAL_MINUTES,
@@ -153,6 +153,10 @@ export function getSyncStatus(
   }
 }
 
+function isPlaceholderAttachmentName(fileName: string): boolean {
+  return /^adjunto-\d+$/i.test(fileName.trim())
+}
+
 function safeAttachmentStoragePath(
   attachmentsDir: string,
   reference: string,
@@ -160,9 +164,14 @@ function safeAttachmentStoragePath(
 ): string {
   const safeRef = reference.replace(/[^A-Za-z0-9_-]/g, '_')
   const safeSource = attachment.sourceId.replace(/[^A-Za-z0-9_-]/g, '_')
-  const safeName = attachment.fileName
-    .replace(/[^A-Za-z0-9._-]/g, '_')
-    .slice(0, 120)
+  const cleaned = attachment.fileName.replace(/[^A-Za-z0-9._-]/g, '_')
+  const ext = extname(cleaned)
+  const safeName =
+    cleaned.length <= 120
+      ? cleaned
+      : ext.length > 0 && ext.length <= 16
+        ? `${cleaned.slice(0, 120 - ext.length)}${ext}`
+        : cleaned.slice(0, 120)
   const baseDir = resolve(attachmentsDir)
   const targetDir = resolve(join(baseDir, safeRef))
   const targetFile = resolve(join(targetDir, `${safeSource}-${safeName}`))
@@ -408,10 +417,15 @@ export function createHelpdeskSyncCoordinator(options: {
         client.clearSession()
       }
       const knownAttachments = new Set<string>()
+      const stalePlaceholderPaths = new Map<string, string>()
       for (const cached of listCachedAttachmentKeys(options.db)) {
-        if (existsSync(cached.storagePath)) {
-          knownAttachments.add(`${cached.reference}::${cached.sourceId}`)
+        if (!existsSync(cached.storagePath)) continue
+        const cacheKey = `${cached.reference}::${cached.sourceId}`
+        if (isPlaceholderAttachmentName(cached.fileName)) {
+          stalePlaceholderPaths.set(cacheKey, cached.storagePath)
+          continue
         }
+        knownAttachments.add(cacheKey)
       }
       const tickets = await client.fetchUserRequests({ knownAttachments })
       const finishedAt = options.clock()
@@ -421,6 +435,24 @@ export function createHelpdeskSyncCoordinator(options: {
         finishedAt,
         options.attachmentsDir,
       )
+
+      if (stalePlaceholderPaths.size > 0) {
+        for (const current of listCachedAttachmentKeys(options.db)) {
+          const cacheKey = `${current.reference}::${current.sourceId}`
+          const previousPath = stalePlaceholderPaths.get(cacheKey)
+          if (
+            previousPath &&
+            previousPath !== current.storagePath &&
+            existsSync(previousPath)
+          ) {
+            try {
+              unlinkSync(previousPath)
+            } catch {
+              // Ignorar si otro proceso mantiene bloqueado el archivo anterior.
+            }
+          }
+        }
+      }
 
       try {
         syncAccessAssignmentsFromHelpdeskExcels(options.db, {

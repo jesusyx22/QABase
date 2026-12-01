@@ -581,6 +581,58 @@ function extractDetailLinksFromHtml(
   return links
 }
 
+function sanitizeAttachmentFileName(raw: string, fallback: string): string {
+  const withoutControls = Array.from(raw, (ch) => {
+    const code = ch.codePointAt(0) ?? 0
+    return code < 0x20 || code === 0x7f ? ' ' : ch
+  }).join('')
+  const cleaned = withoutControls
+    .replace(/[\\/:*?"<>|]+/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!cleaned) return fallback
+  if (cleaned.length <= 160) return cleaned
+  const dot = cleaned.lastIndexOf('.')
+  if (dot > 0 && cleaned.length - dot <= 16) {
+    const ext = cleaned.slice(dot)
+    return `${cleaned.slice(0, 160 - ext.length)}${ext}`
+  }
+  return cleaned.slice(0, 160)
+}
+
+export function extractAttachmentNamesFromExportHtml(
+  html: string,
+): Map<string, string> {
+  const names = new Map<string, string>()
+  const rowRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi
+  let rowMatch: RegExpExecArray | null
+  while ((rowMatch = rowRe.exec(html)) !== null) {
+    const rowHtml = rowMatch[1] ?? ''
+    const idMatch =
+      /class=Attachment(?:&amp;|&)id=(\d+)/i.exec(rowHtml) ??
+      /title=["'][^"']*?::(\d+)["']/i.exec(rowHtml)
+    if (!idMatch?.[1]) continue
+
+    const cells = Array.from(rowHtml.matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/gi)).map(
+      (cell) => cell[1] ?? '',
+    )
+    if (cells.length === 0) continue
+
+    const contentCell = stripHtml(cells[cells.length - 1] ?? '')
+    const withoutSize = contentCell
+      .replace(
+        /\s*\(\s*\d+(?:[.,]\d+)?\s*(?:B|KB|MB|GB|bytes?|octets?)(?:\s*\/[\s\S]*)?\)\s*$/i,
+        '',
+      )
+      .trim()
+    const fileName = sanitizeAttachmentFileName(withoutSize, '')
+    if (fileName) {
+      names.set(idMatch[1], fileName)
+    }
+  }
+  return names
+}
+
 export function extractAttachmentLinksFromHtml(
   html: string,
   baseUrl: string,
@@ -608,7 +660,7 @@ export function extractAttachmentLinksFromHtml(
     const idParam = parsed.searchParams.get('id')
     const sourceId = idParam ? `att-${idParam}` : `att-${results.length + 1}`
     const label = stripHtml(match[2] ?? '') || attrs.title || `adjunto-${results.length + 1}`
-    const fileName = label.replace(/[\\/:*?"<>|\r\n]+/g, '_').slice(0, 160) || `adjunto-${results.length + 1}`
+    const fileName = sanitizeAttachmentFileName(label, `adjunto-${results.length + 1}`)
     results.push({ sourceId, fileName, url: absolute })
     if (results.length >= 20) break
   }
@@ -855,6 +907,27 @@ export function createItopClient(
     return response
   }
 
+function isPlaceholderName(name: string): boolean {
+  return /^adjunto-\d+$/i.test(name.trim())
+}
+
+function stripCacheParamsFromDocumentUrl(url: string): string | null {
+  try {
+    const parsed = new URL(url)
+    if (!parsed.pathname.includes('ajax.document.php')) {
+      return null
+    }
+    if (!parsed.searchParams.has('cache') && !parsed.searchParams.has('s')) {
+      return null
+    }
+    parsed.searchParams.delete('cache')
+    parsed.searchParams.delete('s')
+    return parsed.toString()
+  } catch {
+    return null
+  }
+}
+
 function extractFileNameFromDisposition(
   disposition: string | null,
   fallback: string,
@@ -864,7 +937,7 @@ function extractFileNameFromDisposition(
     if (utf8Match?.[1]) {
       try {
         const decoded = decodeURIComponent(utf8Match[1].trim())
-        const clean = decoded.replace(/[\\/:*?"<>|\r\n]+/g, '_').slice(0, 160)
+        const clean = sanitizeAttachmentFileName(decoded, '')
         if (clean) return clean
       } catch {
         // Fallback al nombre simple
@@ -872,7 +945,11 @@ function extractFileNameFromDisposition(
     }
     const simpleMatch = /filename=["']?([^"';\r\n]+)["']?/i.exec(disposition)
     if (simpleMatch?.[1]) {
-      const clean = simpleMatch[1].trim().replace(/[\\/:*?"<>|\r\n]+/g, '_').slice(0, 160)
+      const rawSimple = simpleMatch[1].trim()
+      if (!isPlaceholderName(fallback) && /[ÃÂ]/.test(rawSimple)) {
+        return sanitizeAttachmentFileName(fallback, fallback)
+      }
+      const clean = sanitizeAttachmentFileName(rawSimple, '')
       if (clean) return clean
     }
   }
@@ -888,20 +965,30 @@ const EXPORT_USER_REQUEST_FIELDS =
     fallbackName: string,
   ): Promise<FetchedAttachment | null> {
     try {
-      const raw = await requestRawWithRedirects(url)
+      let raw = await requestRawWithRedirects(url)
       if (raw.status >= 400) return null
-      const contentType = raw.contentType.split(';')[0]?.trim() || null
+      let contentType = raw.contentType.split(';')[0]?.trim() || null
       if (contentType === 'text/html') {
         return null
+      }
+      let disposition = raw.response.headers.get('content-disposition')
+      if (!disposition && isPlaceholderName(fallbackName)) {
+        const uncachedUrl = stripCacheParamsFromDocumentUrl(url)
+        if (uncachedUrl && uncachedUrl !== url) {
+          const retried = await requestRawWithRedirects(uncachedUrl)
+          const retriedType = retried.contentType.split(';')[0]?.trim() || null
+          if (retried.status < 400 && retriedType !== 'text/html') {
+            raw = retried
+            contentType = retriedType
+            disposition = retried.response.headers.get('content-disposition')
+          }
+        }
       }
       const buffer = new Uint8Array(await raw.response.arrayBuffer())
       if (buffer.byteLength === 0 || buffer.byteLength > 15 * 1024 * 1024) {
         return null
       }
-      const fileName = extractFileNameFromDisposition(
-        raw.response.headers.get('content-disposition'),
-        fallbackName,
-      )
+      const fileName = extractFileNameFromDisposition(disposition, fallbackName)
       return {
         sourceId,
         fileName,
@@ -910,6 +997,20 @@ const EXPORT_USER_REQUEST_FIELDS =
       }
     } catch {
       return null
+    }
+  }
+
+  async function fetchAttachmentNamesMap(
+    origin: string,
+    attOql: string,
+  ): Promise<Map<string, string>> {
+    try {
+      const htmlUrl = `${origin}/webservices/export-v2.php?expression=${encodeURIComponent(attOql)}&fields=id,contents&format=html`
+      const res = await authenticatedGet(htmlUrl, false)
+      if (res.status >= 400) return new Map()
+      return extractAttachmentNamesFromExportHtml(res.body)
+    } catch {
+      return new Map()
     }
   }
 
@@ -932,6 +1033,17 @@ const EXPORT_USER_REQUEST_FIELDS =
     }
 
     const attRows = extractCsvAttachmentRows(res.body)
+    if (attRows.length === 0) return
+
+    const hasPending = attRows.some((attRow) => {
+      const ref = refByObjectId.get(attRow.itemId)
+      if (!ref || !collected.has(ref)) return false
+      return !knownAttachments?.has(`${ref}::att-${attRow.attachmentId}`)
+    })
+    if (!hasPending) return
+
+    const namesById = await fetchAttachmentNamesMap(origin, attOql)
+
     for (const attRow of attRows) {
       const ref = refByObjectId.get(attRow.itemId)
       if (!ref) continue
@@ -945,7 +1057,7 @@ const EXPORT_USER_REQUEST_FIELDS =
       const downloaded = await downloadAttachmentFromUrl(
         attRow.url,
         sourceId,
-        `adjunto-${attRow.attachmentId}`,
+        namesById.get(attRow.attachmentId) ?? `adjunto-${attRow.attachmentId}`,
       )
       if (!downloaded) continue
       ticket.attachments = [...(ticket.attachments ?? []), downloaded]
