@@ -104,6 +104,7 @@ function makeFirewallXlsx(options: {
     urls?: string
   }>
   mergedUserRows?: boolean
+  includeEmptySelfClosingCells?: boolean
 }): Buffer {
   const strings: string[] = []
   const idxOf = (val: string) => {
@@ -115,10 +116,12 @@ function makeFirewallXlsx(options: {
 
   const cell = (ref: string, val: string) =>
     `<c r="${ref}" t="s"><v>${idxOf(val)}</v></c>`
+  const emptyCell = (ref: string) =>
+    options.includeEmptySelfClosingCells ? `<c r="${ref}" s="13"/>` : ''
 
   const xmlRows = [
     `<row r="2">${cell('B2', 'Area Usuaria:')}${cell('C2', options.areaUsuaria)}</row>`,
-    `<row r="3">${cell('B3', 'Direccion de Flujo de Datos:')}${cell('C3', 'VPN -> SRV')}${cell('E3', 'Duración de la regla:')}${cell('F3', options.duration)}</row>`,
+    `<row r="3">${cell('B3', 'Direccion de Flujo de Datos:')}${cell('C3', 'VPN -> SRV')}${emptyCell('D3')}${cell('E3', 'Duración de la regla:')}${cell('F3', options.duration)}</row>`,
     `<row r="4">${cell('B4', 'Direccion IP')}${cell('C4', 'Puerto')}${cell('D4', 'Usuario')}${cell('E4', 'Dirección IP')}${cell('F4', 'Puerto')}${cell('G4', 'Aplicaciones')}${cell('H4', 'URLs')}</row>`,
   ]
 
@@ -126,7 +129,8 @@ function makeFirewallXlsx(options: {
     const rowNum = 5 + idx
     const cells = [
       r.originIp ? cell(`B${rowNum}`, r.originIp) : '',
-      r.user ? cell(`D${rowNum}`, r.user) : '',
+      emptyCell(`C${rowNum}`),
+      r.user ? cell(`D${rowNum}`, r.user) : emptyCell(`D${rowNum}`),
       cell(`E${rowNum}`, r.destIp),
       cell(`F${rowNum}`, r.port),
       r.app ? cell(`G${rowNum}`, r.app) : '',
@@ -204,6 +208,39 @@ describe('parser de Excels de firewall', () => {
     expect(rules).toHaveLength(2)
     expect(rules[1]?.userTokens).toEqual(['alezamap', 'sol-mvillacorta'])
     expect(rules[1]?.destinations).toHaveLength(2)
+  })
+
+  it('no consume celdas adyacentes cuando hay celdas vacías autocerradas (<c .../>)', () => {
+    const xlsx = makeFirewallXlsx({
+      duration: '13/11/26 - 31/12/27',
+      areaUsuaria: 'Guino Yana',
+      includeEmptySelfClosingCells: true,
+      rows: [
+        {
+          originIp: '10.4.24.18',
+          user: 'jarratia',
+          destIp: '10.5.5.201',
+          port: 'tcp-443',
+          app: 'ssl',
+        },
+      ],
+    })
+
+    const rules = parseFirewallWorkbook(xlsx, 2026)
+    expect(rules).toHaveLength(1)
+    expect(rules[0]?.expiresOn).toBe('2027-12-31')
+    expect(rules[0]?.originIps).toEqual(['10.4.24.18'])
+    expect(rules[0]?.userTokens).toEqual(['jarratia'])
+    expect(rules[0]?.destinations).toEqual([
+      {
+        address: '10.5.5.201',
+        port: 443,
+        portEnd: 443,
+        protocol: 'tcp',
+        applications: 'ssl',
+        urls: null,
+      },
+    ])
   })
 })
 

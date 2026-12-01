@@ -135,11 +135,13 @@ function parseSharedStrings(xml: string): string[] {
   let siMatch: RegExpExecArray | null
   while ((siMatch = siRe.exec(xml)) !== null) {
     const body = siMatch[1] ?? ''
-    const tRe = /<t\b[^>]*>([\s\S]*?)<\/t>/gi
+    const tRe = /<t\b(?:[^>"']|"[^"]*"|'[^']*')*?(?:\/>|>([\s\S]*?)<\/t>)/gi
     let tMatch: RegExpExecArray | null
     let text = ''
     while ((tMatch = tRe.exec(body)) !== null) {
-      text += decodeXmlEntities(tMatch[1] ?? '')
+      if (tMatch[1] !== undefined) {
+        text += decodeXmlEntities(tMatch[1])
+      }
     }
     result.push(text)
   }
@@ -163,16 +165,20 @@ function parseWorksheetGrid(xml: string, sharedStrings: string[]): string[][] {
     if (c > maxCol) maxCol = c
   }
 
-  const rowRe = /<row\b[^>]*r="(\d+)"[^>]*>([\s\S]*?)<\/row>/gi
+  const rowRe = /<row\b((?:[^>"']|"[^"]*"|'[^']*')*?)(?:\/>|>([\s\S]*?)<\/row>)/gi
   let rowMatch: RegExpExecArray | null
   while ((rowMatch = rowRe.exec(xml)) !== null) {
-    const rowIdx = Number.parseInt(rowMatch[1]!, 10) - 1
+    const rowAttrs = rowMatch[1] ?? ''
     const rowBody = rowMatch[2] ?? ''
-    const cellRe = /<c\b([^>]*)(?:\/>|>([\s\S]*?)<\/c>)/gi
+    if (rowBody === '') continue
+    const rowIdxAttr = /\br="(\d+)"/i.exec(rowAttrs)?.[1]
+    const rowIdx = rowIdxAttr ? Number.parseInt(rowIdxAttr, 10) - 1 : 0
+    const cellRe = /<c\b((?:[^>"']|"[^"]*"|'[^']*')*?)(?:\/>|>([\s\S]*?)<\/c>)/gi
     let cellMatch: RegExpExecArray | null
     while ((cellMatch = cellRe.exec(rowBody)) !== null) {
       const attrs = cellMatch[1] ?? ''
       const body = cellMatch[2] ?? ''
+      if (body === '') continue
       const refAttr = /\br="([^"]+)"/i.exec(attrs)?.[1]
       const typeAttr = /\bt="([^"]+)"/i.exec(attrs)?.[1] ?? ''
       const parsedRef = refAttr ? parseCellRef(refAttr) : null
@@ -187,10 +193,12 @@ function parseWorksheetGrid(xml: string, sharedStrings: string[]): string[][] {
           value = sharedStrings[idx] ?? ''
         }
       } else if (typeAttr === 'inlineStr') {
-        const tRe = /<t\b[^>]*>([\s\S]*?)<\/t>/gi
+        const tRe = /<t\b(?:[^>"']|"[^"]*"|'[^']*')*?(?:\/>|>([\s\S]*?)<\/t>)/gi
         let tMatch: RegExpExecArray | null
         while ((tMatch = tRe.exec(body)) !== null) {
-          value += decodeXmlEntities(tMatch[1] ?? '')
+          if (tMatch[1] !== undefined) {
+            value += decodeXmlEntities(tMatch[1])
+          }
         }
       } else {
         const vText = /<v\b[^>]*>([\s\S]*?)<\/v>/i.exec(body)?.[1]

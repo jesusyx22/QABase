@@ -456,15 +456,18 @@ calculan bajo demanda; la UI refresca cada 10 s mientras la página está visibl
 
 ## 14. Verificación ejecutada
 
-`npm run verify` ejecutado en `dev` (2026-12-01 21:16 UTC) tras implementar la
-integración Mesa de Ayuda → `/accesos/qas` (migración `014` con `vpn_username` y
-`source_ip` en `personal_qa`, `source_ticket_reference` en `access_assignments`,
-parser `.xlsx` con `<mergeCells>`, auto-creación de accesos faltantes, botón en
-`AccessesQaPage` y acoplamiento al auto-sync de Mesa de Ayuda):
+`npm run verify` ejecutado en `dev` (2026-12-01 21:57 UTC) tras corregir el
+parser XML de `.xlsx` (`apps/api/src/modules/helpdesk/firewall-excel.ts`: regex
+de `<row>`, `<c .../>` y `<t>` sin consumo voraz sobre celdas autocerradas que
+provocaba `rules_parsed = 0` en los 53 adjuntos reales) y añadir prueba de
+regresión en `apps/api/src/modules/helpdesk/firewall-excel.test.ts` (en los 53
+Excel reales ahora extrae 153 reglas; los 5 de firewall con 0 reglas son 4
+solicitudes por URL de AWS sin IP destino y 1 sin usuario ni coincidencia en
+`personal_qa`):
 
 - `typecheck`: OK
 - `lint`: OK
-- `test`: 47 archivos, 368 pruebas, todas pasaron
+- `test`: 47 archivos, 369 pruebas, todas pasaron
 - `build`: OK
 - código de salida: 0
 
@@ -495,7 +498,9 @@ parser `.xlsx` con `<mergeCells>`, auto-creación de accesos faltantes, botón e
 
 ## 16. Siguiente paso recomendado
 
-Reiniciar el proceso de QABase en `dev` para aplicar la migración `014` y el
-nuevo build, luego abrir `/accesos/qas` y pulsar **Sincronizar desde Mesa de Ayuda**
-(y completar en **Personal QA** la IP fija de Luane y en **Accesos** los
-detalles de las IPs nuevas creadas). Cuando esté validado, integrar `dev` → `cert` → `main`.
+Reiniciar el proceso de QABase en `dev` para cargar el build con el fix del
+parser XML, abrir `/accesos/qas` y pulsar **Sincronizar desde Mesa de Ayuda**
+(reprocesa con `force: true` los 53 Excel ya cacheados), revisar las IPs nuevas
+auto-creadas en **Accesos** y completar en **Personal QA** la IP fija de Luane o
+alias frecuentes pendientes (`sol-bparic`, `david.larota`, `arodriguezf`, etc.).
+Cuando esté validado, integrar `dev` → `cert` → `main`.
