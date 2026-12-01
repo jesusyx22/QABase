@@ -149,8 +149,16 @@ export function findLoginForm(html: string): ParsedLoginForm | null {
   return null
 }
 
+function stripDiacritics(value: string): string {
+  return value.normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+}
+
 function normalizeHeader(value: string): string {
-  return normalizeSearchText(value).replace(/[:*]+$/g, '').trim()
+  return stripDiacritics(value)
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .replace(/[:*]+$/g, '')
+    .trim()
 }
 
 export function normalizeItopDate(value: string): string | null {
@@ -193,9 +201,9 @@ function matchesRequesterFilter(
   if (!requester || requester.trim() === '') {
     return false
   }
-  return normalizeSearchText(requester).includes(
-    normalizeSearchText(expectedRequester),
-  )
+  return stripDiacritics(requester)
+    .toLowerCase()
+    .includes(stripDiacritics(expectedRequester).toLowerCase())
 }
 
 function buildTicketRecord(
@@ -379,15 +387,51 @@ function parseCsvRows(raw: string): string[][] {
   return rows
 }
 
-export function extractTicketsFromCsv(
-  csv: string,
-  expectedRequester: string,
-): IngestTicket[] {
+export type CsvAttachmentRow = {
+  attachmentId: string
+  itemId: string
+  url: string
+}
+
+export function extractCsvAttachmentRows(csv: string): CsvAttachmentRow[] {
   const rows = parseCsvRows(csv)
   if (rows.length < 2) return []
 
+  const headers = rows[0]!.map(normalizeHeader)
+  const idIdx = headers.findIndex((h) => h === 'id' || h === 'id (clave primaria)')
+  const itemIdx = headers.findIndex((h) => h === 'elemento' || h === 'item_id')
+  const urlIdx = headers.findIndex(
+    (h) => h === 'contenido' || h === 'contents' || h.includes('download'),
+  )
+  if (itemIdx < 0 || urlIdx < 0) return []
+
+  const results: CsvAttachmentRow[] = []
+  for (let i = 1; i < rows.length; i += 1) {
+    const row = rows[i]!
+    const itemId = (row[itemIdx] ?? '').trim()
+    const url = (row[urlIdx] ?? '').trim()
+    if (!itemId || !/^https?:\/\//i.test(url)) continue
+    const rawId = idIdx >= 0 ? (row[idIdx] ?? '').trim() : ''
+    const urlId = new URL(url).searchParams.get('id') ?? ''
+    const attachmentId = rawId || urlId || String(results.length + 1)
+    results.push({ attachmentId, itemId, url })
+  }
+  return results
+}
+
+function extractCsvWithObjectIds(
+  csv: string,
+  expectedRequester: string,
+): { tickets: IngestTicket[]; refByObjectId: Map<string, string> } {
+  const rows = parseCsvRows(csv)
+  if (rows.length < 2) return { tickets: [], refByObjectId: new Map() }
+
+  const headers = rows[0]!.map(normalizeHeader)
+  const idIdx = headers.findIndex((h) => h === 'id' || h === 'id (clave primaria)')
   const mapping = mapColumnHeaders(rows[0]!)
   const tickets: IngestTicket[] = []
+  const refByObjectId = new Map<string, string>()
+
   for (let i = 1; i < rows.length; i += 1) {
     const row = rows[i]!
     const cell = (field: string): string => {
@@ -411,9 +455,20 @@ export function extractTicketsFromCsv(
     )
     if (ticket) {
       tickets.push(ticket)
+      const objectId = idIdx >= 0 ? (row[idIdx] ?? '').trim() : ''
+      if (objectId) {
+        refByObjectId.set(objectId, ticket.reference)
+      }
     }
   }
-  return tickets
+  return { tickets, refByObjectId }
+}
+
+export function extractTicketsFromCsv(
+  csv: string,
+  expectedRequester: string,
+): IngestTicket[] {
+  return extractCsvWithObjectIds(csv, expectedRequester).tickets
 }
 
 function asStringField(
@@ -796,6 +851,99 @@ export function createItopClient(
     return response
   }
 
+function extractFileNameFromDisposition(
+  disposition: string | null,
+  fallback: string,
+): string {
+  if (disposition) {
+    const utf8Match = /filename\*=UTF-8''([^;\r\n]+)/i.exec(disposition)
+    if (utf8Match?.[1]) {
+      try {
+        const decoded = decodeURIComponent(utf8Match[1].trim())
+        const clean = decoded.replace(/[\\/:*?"<>|\r\n]+/g, '_').slice(0, 160)
+        if (clean) return clean
+      } catch {
+        // Fallback al nombre simple
+      }
+    }
+    const simpleMatch = /filename=["']?([^"';\r\n]+)["']?/i.exec(disposition)
+    if (simpleMatch?.[1]) {
+      const clean = simpleMatch[1].trim().replace(/[\\/:*?"<>|\r\n]+/g, '_').slice(0, 160)
+      if (clean) return clean
+    }
+  }
+  return fallback
+}
+
+const EXPORT_USER_REQUEST_FIELDS =
+  'id,ref,title,status,description,caller_id_friendlyname,org_id_friendlyname,team_id_friendlyname,agent_id_friendlyname,start_date'
+
+  async function downloadAttachmentFromUrl(
+    url: string,
+    sourceId: string,
+    fallbackName: string,
+  ): Promise<FetchedAttachment | null> {
+    try {
+      const raw = await requestRawWithRedirects(url)
+      if (raw.status >= 400) return null
+      const contentType = raw.contentType.split(';')[0]?.trim() || null
+      if (contentType === 'text/html') {
+        return null
+      }
+      const buffer = new Uint8Array(await raw.response.arrayBuffer())
+      if (buffer.byteLength === 0 || buffer.byteLength > 15 * 1024 * 1024) {
+        return null
+      }
+      const fileName = extractFileNameFromDisposition(
+        raw.response.headers.get('content-disposition'),
+        fallbackName,
+      )
+      return {
+        sourceId,
+        fileName,
+        contentType,
+        bytes: buffer,
+      }
+    } catch {
+      return null
+    }
+  }
+
+  async function fetchAttachmentsViaExport(
+    origin: string,
+    refByObjectId: Map<string, string>,
+    collected: Map<string, FetchedTicket>,
+  ): Promise<void> {
+    if (refByObjectId.size === 0) return
+
+    const attOql = config.requester
+      ? `SELECT Attachment AS a JOIN UserRequest AS u ON a.item_id = u.id WHERE a.item_class = 'UserRequest' AND u.caller_id_friendlyname LIKE '%${escapeOqlString(config.requester)}%'`
+      : `SELECT Attachment AS a JOIN UserRequest AS u ON a.item_id = u.id WHERE a.item_class = 'UserRequest' AND u.caller_id = :current_contact_id`
+
+    const url = `${origin}/webservices/export-v2.php?expression=${encodeURIComponent(attOql)}&fields=id,item_id,item_class,contents&format=csv`
+    const res = await authenticatedGet(url, false)
+    if (res.status >= 400 || res.body.trim().startsWith('<')) {
+      return
+    }
+
+    const attRows = extractCsvAttachmentRows(res.body)
+    for (const attRow of attRows) {
+      const ref = refByObjectId.get(attRow.itemId)
+      if (!ref) continue
+      const ticket = collected.get(ref)
+      if (!ticket) continue
+
+      const sourceId = `att-${attRow.attachmentId}`
+      const downloaded = await downloadAttachmentFromUrl(
+        attRow.url,
+        sourceId,
+        `adjunto-${attRow.attachmentId}`,
+      )
+      if (!downloaded) continue
+      ticket.attachments = [...(ticket.attachments ?? []), downloaded]
+    }
+  }
+
   async function enrichTicketWithDetail(
     ticket: FetchedTicket,
     detailUrl: string,
@@ -813,25 +961,13 @@ export function createItopClient(
 
       const attachments: FetchedAttachment[] = []
       for (const link of links) {
-        try {
-          const raw = await requestRawWithRedirects(link.url)
-          if (raw.status >= 400) continue
-          const contentType = raw.contentType.split(';')[0]?.trim() || null
-          if (contentType === 'text/html') {
-            continue
-          }
-          const buffer = new Uint8Array(await raw.response.arrayBuffer())
-          if (buffer.byteLength === 0 || buffer.byteLength > 15 * 1024 * 1024) {
-            continue
-          }
-          attachments.push({
-            sourceId: link.sourceId,
-            fileName: link.fileName,
-            contentType,
-            bytes: buffer,
-          })
-        } catch {
-          // Si falla un adjunto puntual, no abortamos la sincronización de los tickets.
+        const downloaded = await downloadAttachmentFromUrl(
+          link.url,
+          link.sourceId,
+          link.fileName,
+        )
+        if (downloaded) {
+          attachments.push(downloaded)
         }
       }
 
@@ -855,14 +991,15 @@ export function createItopClient(
       candidateUrls.push(config.ticketsUrl)
     } else {
       candidateUrls.push(
-        `${origin}/webservices/export-v2.php?expression=${encodeURIComponent(oql)}&format=json`,
-        `${origin}/webservices/export-v2.php?expression=${encodeURIComponent(oql)}&format=csv`,
+        `${origin}/webservices/export-v2.php?expression=${encodeURIComponent(oql)}&fields=${encodeURIComponent(EXPORT_USER_REQUEST_FIELDS)}&format=csv`,
+        `${origin}/webservices/export-v2.php?expression=${encodeURIComponent(oql)}&fields=${encodeURIComponent(EXPORT_USER_REQUEST_FIELDS)}&format=json`,
         `${origin}/pages/UI.php?operation=search&class=UserRequest`,
       )
     }
 
     const collected = new Map<string, FetchedTicket>()
     const detailLinks = new Map<string, string>()
+    const refByObjectId = new Map<string, string>()
     let reloginAllowed = true
 
     for (const startUrl of candidateUrls) {
@@ -888,7 +1025,6 @@ export function createItopClient(
               objects?: Record<string, { key?: string; fields?: Record<string, unknown> }>
             }
             if (typeof parsed.code === 'number' && parsed.code !== 0) {
-              // Ej: perfil sin permiso en export-v2.php -> probar siguiente ruta
               break
             }
             if (parsed.objects && typeof parsed.objects === 'object') {
@@ -912,7 +1048,7 @@ export function createItopClient(
             candidateHadResponse = true
             break
           } catch {
-            // Si no es JSON válido, continúa con HTML/CSV
+            // Si no es JSON válido, continúa con CSV/HTML
           }
         }
 
@@ -920,10 +1056,13 @@ export function createItopClient(
           lowerType.includes('text/csv') ||
           (!trimmed.startsWith('<') && trimmed.includes('\n'))
         ) {
-          const csvTickets = extractTicketsFromCsv(res.body, config.requester)
-          if (csvTickets.length > 0) {
-            for (const ticket of csvTickets) {
+          const csvParsed = extractCsvWithObjectIds(res.body, config.requester)
+          if (csvParsed.tickets.length > 0) {
+            for (const ticket of csvParsed.tickets) {
               collected.set(ticket.reference, ticket)
+            }
+            for (const [objId, ref] of csvParsed.refByObjectId) {
+              refByObjectId.set(objId, ref)
             }
             candidateHadResponse = true
             break
@@ -954,6 +1093,11 @@ export function createItopClient(
       if (candidateHadResponse && collected.size > 0) {
         break
       }
+    }
+
+    if (refByObjectId.size > 0) {
+      await fetchAttachmentsViaExport(origin, refByObjectId, collected)
+      return Array.from(collected.values())
     }
 
     const enriched: FetchedTicket[] = []

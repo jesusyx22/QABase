@@ -343,14 +343,19 @@ describe('extractores de Combodo iTop', () => {
     })
 
     const csv = [
-      'Requerimiento;Asunto;Reportado por;Estatus;Fecha de Inicio',
-      'R-00051;"Revisión, logs";Jesus Arratia;Nuevo;2026-11-29',
+      '"Id (Clave Primaria)","Ref","Asunto","Estatus","Descripción","Reportado por","Organización","Grupo","Analista","Fecha de Inicio"',
+      '289447,"R-00051","Revisión, logs","Solucionado","Detalle con tilde","JESUS ARRATIA","HelpDesk_TI","Tecnologias","HONORIO","2026-11-29"',
     ].join('\n')
     const fromCsv = extractTicketsFromCsv(csv, 'Jesus Arratia')
     expect(fromCsv).toHaveLength(1)
     expect(fromCsv[0]).toMatchObject({
       reference: 'R-00051',
       subject: 'Revisión, logs',
+      status: 'Solucionado',
+      description: 'Detalle con tilde',
+      organization: 'HelpDesk_TI',
+      team: 'Tecnologias',
+      analyst: 'HONORIO',
       reportedAt: '2026-11-29',
     })
   })
@@ -443,6 +448,90 @@ describe('cliente iTop, coordinador y scheduler', () => {
 
     const row = attachmentDownload(db, 1)
     expect(readFileSync(row.storagePath!)).toEqual(Buffer.from([137, 80, 78, 71]))
+
+    rmSync(dir, { recursive: true, force: true })
+    db.close()
+  })
+
+  it('extrae tickets y adjuntos vía export-v2 CSV con Content-Disposition', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'qabase-helpdesk-csv-'))
+    const db = createTestDatabase()
+
+    const fetchMock: typeof fetch = async (input, init) => {
+      const url = String(input)
+      if (url.endsWith('/pages/UI.php') && (!init?.method || init.method === 'GET')) {
+        return new Response(
+          '<form action="/pages/UI.php" method="post"><input name="auth_user" type="text"><input name="auth_pwd" type="password"></form>',
+          {
+            status: 200,
+            headers: {
+              'content-type': 'text/html',
+              'set-cookie': 'PHPSESSID=csv123; Path=/',
+            },
+          },
+        )
+      }
+      if (url.endsWith('/pages/UI.php') && init?.method === 'POST') {
+        return new Response('<div>!Hola JESUS!</div>', {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        })
+      }
+      if (url.includes('export-v2.php') && url.includes('Attachment') && url.includes('format=csv')) {
+        const attCsv = [
+          '"Id (Clave Primaria)","Elemento","Clase de Elemento","Contenido"',
+          '36,250186,"UserRequest",https://mesadeayuda.cajalosandes.pe/pages/ajax.document.php?operation=download_document&class=Attachment&id=36&field=contents',
+        ].join('\n')
+        return new Response(attCsv, {
+          status: 200,
+          headers: { 'content-type': 'text/csv;charset=utf-8' },
+        })
+      }
+      if (url.includes('export-v2.php') && url.includes('UserRequest') && url.includes('format=csv')) {
+        const csv = [
+          '"Id (Clave Primaria)","Ref","Asunto","Estatus","Descripción","Reportado por","Organización","Grupo","Analista","Fecha de Inicio"',
+          '250186,"R-250186","Acceso QA","Cerrado","Acceso completo","JESUS ARRATIA","HelpDesk_TI","TI","ANA","2026-11-01 09:00:00"',
+        ].join('\n')
+        return new Response(csv, {
+          status: 200,
+          headers: { 'content-type': 'text/csv;charset=utf-8' },
+        })
+      }
+      if (url.includes('ajax.document.php') && url.includes('id=36')) {
+        return new Response(Uint8Array.from([37, 80, 68, 70]), {
+          status: 200,
+          headers: {
+            'content-type': 'application/pdf',
+            'content-disposition': 'attachment; filename="solicitud.pdf"',
+          },
+        })
+      }
+      return new Response('Not found', { status: 404 })
+    }
+
+    const coordinator = createHelpdeskSyncCoordinator({
+      db,
+      clock: () => now,
+      getConfig: () => clientConfig({ requester: 'JESUS ARRATIA' }),
+      attachmentsDir: dir,
+      createClient: (cfg) => createItopClient(cfg, fetchMock),
+    })
+
+    const result = await coordinator.runSync({ manual: true })
+    expect(result?.created).toBe(1)
+
+    const tickets = listTicketViews(db, '')
+    expect(tickets[0]).toMatchObject({
+      reference: 'R-250186',
+      status: 'Cerrado',
+      description: 'Acceso completo',
+      organization: 'HelpDesk_TI',
+    })
+    expect(tickets[0]?.attachments[0]).toMatchObject({
+      fileName: 'solicitud.pdf',
+      contentType: 'application/pdf',
+      sizeBytes: 4,
+    })
 
     rmSync(dir, { recursive: true, force: true })
     db.close()
