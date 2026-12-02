@@ -343,6 +343,26 @@ function compareName(left: QaOverview, right: QaOverview): number {
   )
 }
 
+function matchesAssignmentSearch(view: AssignmentView, search: string): boolean {
+  const { access } = view
+  const portLabel =
+    access.portEnd === access.port
+      ? String(access.port)
+      : `${access.port}-${access.portEnd}`
+  const candidates = [
+    access.address,
+    `${access.address}:${portLabel}`,
+    portLabel,
+    access.detail ?? '',
+    access.applications ?? '',
+    access.urls ?? '',
+    view.sourceTicketReference ?? '',
+  ]
+  return candidates.some((candidate) =>
+    normalizeSearchText(candidate).includes(search),
+  )
+}
+
 export function listQaOverview(
   db: DatabaseSync,
   query: AssignmentQuery,
@@ -395,7 +415,11 @@ export function listQaOverview(
     })
     .filter((overview) => {
       if (search !== '') {
-        return normalizeSearchText(overview.person.name).includes(search)
+        if (normalizeSearchText(overview.person.name).includes(search)) {
+          return true
+        }
+        const views = viewsByPerson.get(overview.person.id) ?? []
+        return views.some((view) => matchesAssignmentSearch(view, search))
       }
       return true
     })

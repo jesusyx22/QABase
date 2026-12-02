@@ -456,18 +456,16 @@ calculan bajo demanda; la UI refresca cada 10 s mientras la página está visibl
 
 ## 14. Verificación ejecutada
 
-`npm run verify` ejecutado en `dev` (2026-12-01 22:34 UTC) tras corregir la
-obtención y descarga de nombres originales de adjuntos de Mesa de Ayuda
-(`apps/api/src/modules/helpdesk/itop-client.ts` consulta `export-v2.php` con
-`format=html` cuando hay adjuntos pendientes y limpia `&s=`/`&cache=` como
-respaldo cuando falta `Content-Disposition`; `sync.ts` y `repository.ts`
-refrescan los `adjunto-<id>` cacheados; `routes/helpdesk.ts` emite
-`Content-Disposition` con `filename` ASCII + `filename*=UTF-8''...`;
-`TicketDetailDialog.tsx` pasa `download={attachment.fileName}`):
+`npm run verify` ejecutado en `dev` (2026-12-02 15:20 UTC) tras ampliar el
+buscador de **Accesos por QA** (`apps/api/src/modules/access-assignments/service.ts`
+`listQaOverview` y `apps/web/src/pages/AccessesQaPage.tsx`) para filtrar también
+por IP completa o parcial (`10.5.5.201`, `10.5.5`, `10.5.5.`), `IP:puerto`,
+puerto, detalle, aplicación, URL o ticket origen de los accesos asignados a
+cada QA, con nueva prueba en `apps/api/src/routes/access-assignments.test.ts`:
 
 - `typecheck`: OK
 - `lint`: OK
-- `test`: 47 archivos, 371 pruebas, todas pasaron
+- `test`: 47 archivos, 372 pruebas, todas pasaron
 - `build`: OK
 - código de salida: 0
 

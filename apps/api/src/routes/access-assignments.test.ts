@@ -362,6 +362,50 @@ describe('rutas de asignaciones', () => {
     ).toContain('Beto QA')
   })
 
+  it('filtra QAs por IP completa, prefijo parcial o detalle de sus accesos asignados', async () => {
+    const { app, actor, person, access, now, db } = await createHarness()
+    const session = await login(app)
+    const otherPerson = createPerson(db, actor, { name: 'Lucía QA', now })
+    const busAccess = createAccess(db, actor, {
+      address: '10.5.5.201',
+      port: 443,
+      environment: 'qa',
+      detail: 'Bus Corporativo QA',
+      applications: 'ssl',
+      now,
+    })
+
+    await createAssignmentViaApi(app, session, {
+      personId: person.id,
+      accessId: busAccess.id,
+      expiresOn: '2026-12-15',
+    })
+    await createAssignmentViaApi(app, session, {
+      personId: otherPerson.id,
+      accessId: access.id,
+      expiresOn: '2026-12-15',
+    })
+
+    for (const query of [
+      '10.5.5.201',
+      '10.5.5',
+      '10.5.5.',
+      '10.5.5.201:443',
+      'Bus Corporativo',
+    ]) {
+      const response = await app.inject({
+        method: 'GET',
+        url: `/api/access-assignments/overview?q=${encodeURIComponent(query)}`,
+        headers: authHeaders(session),
+      })
+      expect(response.statusCode).toBe(200)
+      const names = response
+        .json()
+        .qas.map((qa: { person: { name: string } }) => qa.person.name)
+      expect(names).toEqual([person.name])
+    }
+  })
+
   it('expone el detalle por QA y la vista inversa por acceso', async () => {
     const { app, person, access } = await createHarness()
     const session = await login(app)

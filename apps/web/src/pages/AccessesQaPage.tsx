@@ -329,7 +329,7 @@ export function AccessesQaPage() {
         <CardContent className="space-y-4">
           <div className="flex flex-wrap items-end gap-3 border-b border-border pb-4">
             <div className="w-full max-w-sm space-y-1.5">
-              <Label htmlFor="qa-search">Buscar QA</Label>
+              <Label htmlFor="qa-search">Buscar QA o acceso</Label>
               <Input
                 id="qa-search"
                 name="qa-search"
@@ -340,7 +340,7 @@ export function AccessesQaPage() {
                   setSearchQuery(event.target.value)
                   setError(null)
                 }}
-                placeholder="Buscar por nombre"
+                placeholder="Nombre, IP (ej. 10.5.5.201), puerto, detalle o ticket"
                 autoComplete="off"
               />
             </div>
