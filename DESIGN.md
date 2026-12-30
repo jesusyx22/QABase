@@ -92,7 +92,7 @@ El patrón es **card-based UI con elevación sutil** (*elevated surfaces*): el f
 
 ## Tema
 
-La versión 1 es solo clara. El sidebar, las cabeceras de tabla, los totales y la cabecera móvil usan azul marino; el resto del cuerpo es claro. Los tokens oscuros existen en `apps/web/src/index.css` pero no se exponen todavía.
+QABase soporta modo claro y modo oscuro mediante la clase `.dark` y los tokens en `apps/web/src/index.css`. Por defecto respeta `prefers-color-scheme` y guarda la preferencia del usuario en `localStorage` (`qabase-theme`), con selector disponible en el sidebar, la cabecera móvil y la pantalla de inicio de sesión. En ambos modos se mantienen las esquinas rectas, el azul marino en sidebar y cabeceras de tabla, y el contraste mínimo 4.5:1.
 
 ## Tokens
 

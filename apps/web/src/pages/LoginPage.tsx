@@ -11,6 +11,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useAuth } from '@/features/auth/useAuth'
+import { ThemeToggle } from '@/features/theme/ThemeToggle'
 
 export function LoginPage() {
   const { login, setupRequired } = useAuth()
@@ -41,11 +42,14 @@ export function LoginPage() {
   return (
     <main className="flex min-h-dvh items-center justify-center bg-background px-6 py-10 text-foreground">
       <div className="w-full max-w-sm">
-        <div className="mb-6">
-          <h1 className="text-xl font-semibold tracking-tight">QABase</h1>
-          <p className="text-sm text-muted-foreground">
-            Panel interno de QA
-          </p>
+        <div className="mb-6 flex items-start justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight">QABase</h1>
+            <p className="text-sm text-muted-foreground">
+              Panel interno de QA
+            </p>
+          </div>
+          <ThemeToggle variant="icon" />
         </div>
 
         <Card>

@@ -53,10 +53,12 @@
     --radius-2xl: calc(var(--radius) * 1.8);
     --radius-3xl: calc(var(--radius) * 2.2);
     --radius-4xl: calc(var(--radius) * 2.6);
-    --shadow-card: 0 1px 2px oklch(0.2 0 0 / 0.06), 0 2px 8px oklch(0.2 0 0 / 0.05);
+    --shadow-card: var(--card-shadow);
 }
 
 :root {
+    color-scheme: light;
+    --card-shadow: 0 1px 2px oklch(0.2 0 0 / 0.06), 0 2px 8px oklch(0.2 0 0 / 0.05);
     --background: oklch(0.96 0 0);
     --foreground: oklch(0.2 0 0);
     --card: oklch(1 0 0);
@@ -101,6 +103,8 @@
 }
 
 .dark {
+    color-scheme: dark;
+    --card-shadow: 0 1px 2px oklch(0 0 0 / 0.4), 0 2px 8px oklch(0 0 0 / 0.3);
     --background: oklch(0.145 0 0);
     --foreground: oklch(0.985 0 0);
     --card: oklch(0.205 0 0);

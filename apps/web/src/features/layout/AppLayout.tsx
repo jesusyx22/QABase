@@ -3,6 +3,7 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-do
 import { Button } from '@/components/ui/button'
 import { useAuth } from '@/features/auth/useAuth'
 import { visibleModules } from '@/features/modules/registry'
+import { ThemeToggle } from '@/features/theme/ThemeToggle'
 
 function navLinkClass({ isActive }: { isActive: boolean }): string {
   return [
@@ -117,10 +118,11 @@ function SidebarContent({
       </nav>
 
       <div className="border-t border-sidebar-border p-3">
+        <ThemeToggle variant="sidebar" />
         <Link
           to="/cuenta"
           onClick={onNavigate}
-          className="block max-w-full truncate rounded-md px-3 py-2 text-sm text-sidebar-foreground/80 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sidebar-foreground"
+          className="mt-1 block max-w-full truncate rounded-md px-3 py-2 text-sm text-sidebar-foreground/80 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sidebar-foreground"
           title={session?.account.username}
         >
           {session?.account.username}
@@ -163,16 +165,19 @@ export function AppLayout() {
           >
             QABase
           </Link>
-          <Button
-            variant="outline"
-            size="sm"
-            aria-expanded={mobileOpen}
-            aria-controls="mobile-nav"
-            className="border-sidebar-border bg-transparent text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:ring-sidebar-foreground/60"
-            onClick={() => setMobileOpen((open) => !open)}
-          >
-            {mobileOpen ? 'Cerrar menú' : 'Menú'}
-          </Button>
+          <div className="flex items-center gap-2">
+            <ThemeToggle variant="header" />
+            <Button
+              variant="outline"
+              size="sm"
+              aria-expanded={mobileOpen}
+              aria-controls="mobile-nav"
+              className="border-sidebar-border bg-transparent text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:ring-sidebar-foreground/60"
+              onClick={() => setMobileOpen((open) => !open)}
+            >
+              {mobileOpen ? 'Cerrar menú' : 'Menú'}
+            </Button>
+          </div>
         </header>
 
         {mobileOpen ? (
