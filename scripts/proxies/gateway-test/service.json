@@ -1,0 +1,16 @@
+{
+  "name": "Gateway Test",
+  "environment": "qa",
+  "protocol": "http",
+  "entry": "proxy.cjs",
+  "ports": [8082],
+  "primaryPort": 8082,
+  "healthPath": null,
+  "routes": [
+    {
+      "path": "/",
+      "target": "https://gateway-test.losandes.pe",
+      "detail": "APIM Test (constancianoadeudo-services/1.0)"
+    }
+  ]
+}

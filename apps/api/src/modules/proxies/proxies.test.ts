@@ -198,13 +198,14 @@ describe('catálogo de servicios de proxy', () => {
     })
 
     const result = syncProxyCatalog(db, root, now)
-    expect(result).toEqual({ services: 6, routes: 7, ports: 7 })
+    expect(result).toEqual({ services: 7, routes: 8, ports: 8 })
     expect(
       db
         .prepare('SELECT slug, entry FROM proxy_services ORDER BY slug')
         .all(),
     ).toEqual([
       { slug: 'documentdb-qa', entry: 'proxy.cjs' },
+      { slug: 'gateway-test', entry: 'proxy.cjs' },
       { slug: 'gitlab', entry: 'proxy.cjs' },
       { slug: 'jaeger-payment2', entry: 'proxy.cjs' },
       { slug: 'mantis', entry: 'proxy.cjs' },
@@ -219,12 +220,31 @@ describe('catálogo de servicios de proxy', () => {
     })
     expect(response.services.map((service) => service.slug)).toEqual([
       'documentdb-qa',
+      'gateway-test',
       'gitlab',
       'jaeger-payment2',
       'mantis',
       'mongodb-qa',
       'sentinel',
     ])
+    const gatewayTest = response.services.find(
+      (service) => service.slug === 'gateway-test',
+    )
+    expect(gatewayTest).toMatchObject({
+      name: 'Gateway Test',
+      environment: 'qa',
+      protocol: 'http',
+      ports: [{ port: 8082, isPrimary: true }],
+      routes: [
+        {
+          path: '/',
+          target: 'https://gateway-test.losandes.pe',
+          access: null,
+        },
+      ],
+      allowlist: [],
+      runtime: { status: 'stopped' },
+    })
     const gitlab = response.services.find((service) => service.slug === 'gitlab')
     expect(gitlab).toMatchObject({
       name: 'GitLab',
@@ -331,6 +351,7 @@ describe('estado de servicios', () => {
 
     const active = await listProxies(db, {
       inspector: inspectorWith([
+        nodeListener(8082, 'gateway-test', 'proxy.cjs'),
         nodeListener(8081, 'gitlab', 'proxy.cjs'),
         nodeListener(16687, 'jaeger-payment2', 'proxy.cjs'),
         nodeListener(80, 'mantis', 'proxy.cjs'),
