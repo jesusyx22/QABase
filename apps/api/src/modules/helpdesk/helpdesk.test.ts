@@ -684,4 +684,74 @@ describe('cliente iTop, coordinador y scheduler', () => {
     rmSync(dir, { recursive: true, force: true })
     db.close()
   })
+
+  it('conserva los tickets si el export de adjuntos sufre timeout', async () => {
+    const db = createTestDatabase()
+
+    const fetchMock: typeof fetch = async (input, init) => {
+      const url = String(input)
+      if (url.endsWith('/pages/UI.php') && (!init?.method || init.method === 'GET')) {
+        return new Response(
+          '<form action="/pages/UI.php" method="post"><input name="auth_user" type="text"><input name="auth_pwd" type="password"></form>',
+          { status: 200, headers: { 'content-type': 'text/html', 'set-cookie': 'PHPSESSID=t1; Path=/' } },
+        )
+      }
+      if (url.endsWith('/pages/UI.php') && init?.method === 'POST') {
+        return new Response('<div>!Hola JESUS!</div>', { status: 200, headers: { 'content-type': 'text/html' } })
+      }
+      if (url.includes('export-v2.php') && url.includes('UserRequest') && url.includes('format=csv')) {
+        const csv = [
+          '"Id (Clave Primaria)","Ref","Asunto","Estatus","Descripción","Reportado por","Organización","Grupo","Analista","Fecha de Inicio"',
+          '293501,"R-293501","Cambio de variable","Solucionado","Detalle","JESUS ARRATIA","HelpDesk_TI","TI","ANA","2026-12-29 18:48:12"',
+        ].join('\n')
+        return new Response(csv, { status: 200, headers: { 'content-type': 'text/csv;charset=utf-8' } })
+      }
+      if (url.includes('export-v2.php') && url.includes('Attachment') && url.includes('format=csv')) {
+        throw new DOMException('The operation was aborted due to timeout', 'TimeoutError')
+      }
+      return new Response('Not found', { status: 404 })
+    }
+
+    const coordinator = createHelpdeskSyncCoordinator({
+      db,
+      clock: () => now,
+      getConfig: () => clientConfig({ requester: 'JESUS ARRATIA' }),
+      createClient: (cfg) => createItopClient(cfg, fetchMock),
+    })
+
+    const result = await coordinator.runSync({ manual: true })
+    expect(result?.created).toBe(1)
+    expect(listTicketViews(db, '').map((t) => t.reference)).toEqual(['R-293501'])
+    expect(coordinator.getStatus()).toMatchObject({
+      status: 'success',
+      authBlocked: false,
+    })
+
+    db.close()
+  })
+
+  it('traduce timeout en el login a un error legible sin activar authBlocked', async () => {
+    const db = createTestDatabase()
+
+    const fetchMock: typeof fetch = async () => {
+      throw new DOMException('The operation was aborted due to timeout', 'TimeoutError')
+    }
+
+    const coordinator = createHelpdeskSyncCoordinator({
+      db,
+      clock: () => now,
+      getConfig: () => clientConfig(),
+      createClient: (cfg) => createItopClient(cfg, fetchMock),
+    })
+
+    await expect(coordinator.runSync({ manual: true })).rejects.toThrow(
+      /Tiempo de espera agotado al consultar Mesa de Ayuda/,
+    )
+    expect(coordinator.getStatus()).toMatchObject({
+      status: 'error',
+      authBlocked: false,
+    })
+
+    db.close()
+  })
 })

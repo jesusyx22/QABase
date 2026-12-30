@@ -749,13 +749,26 @@ export function createItopClient(
         headers.set('User-Agent', 'QABase-HelpdeskSync/1.0')
       }
 
-      const response = await fetchFn(currentUrl, {
-        method,
-        headers,
-        body,
-        redirect: 'manual',
-        signal: AbortSignal.timeout(25000),
-      })
+      let response: Response
+      try {
+        response = await fetchFn(currentUrl, {
+          method,
+          headers,
+          body,
+          redirect: 'manual',
+          signal: AbortSignal.timeout(45_000),
+        })
+      } catch (error) {
+        if (
+          error instanceof Error &&
+          (error.name === 'TimeoutError' || error.name === 'AbortError')
+        ) {
+          throw new ItopFetchError(
+            'Tiempo de espera agotado al consultar Mesa de Ayuda.',
+          )
+        }
+        throw error
+      }
       captureCookies(response.headers)
 
       if (response.status >= 300 && response.status < 400) {
@@ -788,11 +801,23 @@ export function createItopClient(
     init: RequestInit = {},
   ): Promise<{ url: string; status: number; contentType: string; body: string }> {
     const raw = await requestRawWithRedirects(url, init)
-    return {
-      url: raw.url,
-      status: raw.status,
-      contentType: raw.contentType,
-      body: await raw.response.text(),
+    try {
+      return {
+        url: raw.url,
+        status: raw.status,
+        contentType: raw.contentType,
+        body: await raw.response.text(),
+      }
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        (error.name === 'TimeoutError' || error.name === 'AbortError')
+      ) {
+        throw new ItopFetchError(
+          'Tiempo de espera agotado al leer la respuesta de Mesa de Ayuda.',
+        )
+      }
+      throw error
     }
   }
 
@@ -1027,7 +1052,17 @@ const EXPORT_USER_REQUEST_FIELDS =
       : `SELECT Attachment AS a JOIN UserRequest AS u ON a.item_id = u.id WHERE a.item_class = 'UserRequest' AND u.caller_id = :current_contact_id`
 
     const url = `${origin}/webservices/export-v2.php?expression=${encodeURIComponent(attOql)}&fields=id,item_id,item_class,contents&format=csv`
-    const res = await authenticatedGet(url, false)
+    let res: { url: string; status: number; contentType: string; body: string }
+    try {
+      res = await authenticatedGet(url, false)
+    } catch (error) {
+      if (error instanceof ItopAuthError) {
+        throw error
+      }
+      // Un timeout o error puntual al consultar el índice de adjuntos no debe
+      // descartar los tickets ya obtenidos; los adjuntos se reintentan en el siguiente ciclo.
+      return
+    }
     if (res.status >= 400 || res.body.trim().startsWith('<')) {
       return
     }

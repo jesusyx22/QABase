@@ -496,10 +496,27 @@ cada QA, con nueva prueba en `apps/api/src/routes/access-assignments.test.ts`:
 
 ## 16. Siguiente paso recomendado
 
-Reiniciar el proceso de QABase en `dev` para cargar el build actualizado y
-pulsar **Sincronizar ahora** en **Mesa de Ayuda** para que los `104` adjuntos
-cacheados como `adjunto-<id>` se refresquen automáticamente con su nombre y
-extensión originales. Además, quedan pendientes los ajustes manuales opcionales
-(IP de Luane en **Personal QA**, detalles en **Accesos** para IPs nuevas y
-alias frecuentes como `sol-bparic`, `david.larota`, `arodriguezf`). Cuando esté
-validado, integrar `dev` → `cert` → `main`.
+Aplicar la migración `015-mongodb-centralita.sql` (`npm run db:migrate`), reiniciar el proceso de QABase y probar en `http://localhost:3000/mongodb` registrando el cluster `losandesRSCert` y creando/editando/rotando/suspendiendo/eliminando únicamente el usuario de prueba `testQABase`.
+
+## 17. Centralita MongoDB (`/mongodb`) — Implementación completada
+
+- **Migración:** `migrations/015-mongodb-centralita.sql` (`mongo_clusters`, `mongo_user_credentials`, permisos `mongodb.ver` y `mongodb.gestionar`).
+- **Contratos:** `packages/shared/src/mongodb.ts` y `packages/shared/src/permissions.ts`.
+- **Backend:** `apps/api/src/modules/mongodb/` (`vault.ts` AES-256-GCM derivado de `sessionSecret`, `repository.ts`, `client.ts` con driver oficial `mongodb`, `service.ts` con auditoría sin secretos) y `apps/api/src/routes/mongodb.ts`.
+- **Frontend:** `apps/web/src/pages/MongoDbPage.tsx`, `apps/web/src/features/mongodb/` (`api.ts`, `format.ts`, `ClusterFormDialog.tsx`, `MongoUserDialogs.tsx`) y registro en `apps/web/src/features/modules/registry.ts`.
+- **Verificación:** `npm run verify` ejecutado con éxito (exit 0: `typecheck`, `lint`, `test` 50 archivos / 380 tests, `build`).
+
+## 18. Proxy `gateway-test` (`Gateway Test`)
+
+- **Manifiesto y script:** `scripts/proxies/gateway-test/service.json` y `scripts/proxies/gateway-test/proxy.cjs` (`protocol: "http"`, puerto `8082`, destino `https://gateway-test.losandes.pe:443`).
+- **Sin allowlist / libre:** al ser `protocol: "http"`, no aplica validación por IP y se enciende/apaga manualmente desde **Proxies**.
+- **Salida por Ethernet:** `proxy.cjs` usa `localAddress` con `BIND_HOST` (`10.4.24.18`) para garantizar salida por Ethernet hacia `gateway-test.losandes.pe` (SNI `gateway-test.losandes.pe`).
+- **Verificación:** `apps/api/src/modules/proxies/proxies.test.ts` actualizado a 7 servicios / 8 rutas / 8 puertos; `npm run verify` en verde (50 archivos, 380 tests) y prueba real contra `http://10.4.24.18:8082/constancianoadeudo-services/1.0/listar-credito?idTipoDocumento=1&cDocumento=41435122` (`200 OK`).
+- **Pendiente operativo:** reiniciar el proceso de QABase (`PID 4008`) para cargar el build nuevo y sincronizar `gateway-test` en SQLite al arrancar.
+
+## 19. Resiliencia de sincronización de Mesa de Ayuda (2026-12-29)
+
+- **Diagnóstico:** el fallo de las 22:33 (`The operation was aborted due to timeout` tras 26.7 s) coincidió con el límite de `25 s` en `itop-client.ts` sobre el export `Attachment JOIN UserRequest`, que no capturaba timeouts y descartaba los tickets ya obtenidos sin limpiar `auth_blocked = 1`.
+- **Cambio:** en `apps/api/src/modules/helpdesk/itop-client.ts` se subió el timeout por petición a `45 s`, se tradujo `TimeoutError`/`AbortError` a `ItopFetchError` en español y se protegió `fetchAttachmentsViaExport` para no abortar la ingesta de tickets ante timeouts transitorios del índice de adjuntos (solo relanza `ItopAuthError`).
+- **Pruebas y verificación:** 2 nuevas pruebas en `apps/api/src/modules/helpdesk/helpdesk.test.ts`; `npm run verify` en verde (exit 0: `typecheck`, `lint`, 50 archivos / 382 tests, `build`).
+- **Git:** cambios integrados en `main` y `dev` sincronizado.
