@@ -78,6 +78,20 @@ export const MODULES: ModuleDefinition[] = [
     ),
   },
   {
+    id: 'mongodb',
+    path: 'mongodb',
+    label: 'MongoDB',
+    group: 'principal',
+    description:
+      'Centralita de usuarios, permisos, bases de datos y operaciones MongoDB.',
+    permission: 'mongodb.ver',
+    component: lazy(() =>
+      import('@/pages/MongoDbPage').then((module) => ({
+        default: module.MongoDbPage,
+      })),
+    ),
+  },
+  {
     id: 'users',
     path: 'usuarios',
     label: 'Usuarios',

@@ -81,6 +81,18 @@ export const PERMISSIONS = [
     label: 'Gestionar proxies',
     description: 'Configurar el puente y gestionar proxies publicados.',
   },
+  {
+    key: 'mongodb.ver',
+    label: 'Ver centralita MongoDB',
+    description:
+      'Consultar clusters, salud del servidor, usuarios, bases de datos, colecciones, índices y operaciones activas.',
+  },
+  {
+    key: 'mongodb.gestionar',
+    label: 'Gestionar MongoDB',
+    description:
+      'Registrar clusters, crear/editar usuarios, rotar contraseñas, suspender o dar de baja cuentas y terminar operaciones activas.',
+  },
 ] as const
 
 export type PermissionKey = (typeof PERMISSIONS)[number]['key']

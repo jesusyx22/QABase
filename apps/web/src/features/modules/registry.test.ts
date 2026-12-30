@@ -30,4 +30,17 @@ describe('registro de módulos', () => {
       'proxies',
     )
   })
+
+  it('ubica MongoDB en Principal y lo muestra con mongodb.ver', () => {
+    const mongo = MODULES.find((module) => module.id === 'mongodb')
+    expect(mongo?.group).toBe('principal')
+    expect(mongo?.path).toBe('mongodb')
+    expect(mongo?.permission).toBe('mongodb.ver')
+    expect(visibleModules(['mongodb.ver']).map((module) => module.id)).toContain(
+      'mongodb',
+    )
+    expect(visibleModules([]).map((module) => module.id)).not.toContain(
+      'mongodb',
+    )
+  })
 })

@@ -32,6 +32,8 @@ import {
   type HelpdeskSyncCoordinator,
 } from './modules/helpdesk/sync'
 import { registerPersonalRoutes } from './routes/personal'
+import { registerMongoRoutes } from './routes/mongodb'
+import type { MongoClientFactory } from './modules/mongodb/client'
 import { registerRecordRoutes } from './routes/records'
 import { registerRoleRoutes } from './routes/roles'
 import { registerSessionRoutes } from './routes/session'
@@ -57,6 +59,7 @@ export type ServerOptions = {
   helpdeskAttachmentsDir?: string
   helpdeskCoordinator?: HelpdeskSyncCoordinator
   enableHelpdeskScheduler?: boolean
+  mongoClientFactory?: MongoClientFactory
 }
 
 function errorBody(code: ApiError['error']['code'], message: string): ApiError {
@@ -212,6 +215,13 @@ export async function buildServer(options: ServerOptions): Promise<FastifyInstan
     inspector: options.proxyInspector ?? createSystemProcessInspector(),
     controller: options.proxyController ?? createSystemProcessController(),
     healthCheck: options.proxyHealthCheck ?? defaultHealthCheck,
+  })
+
+  registerMongoRoutes(app, {
+    db: options.db,
+    sessionSecret: options.sessionSecret,
+    clock: options.clock,
+    clientFactory: options.mongoClientFactory,
   })
 
   if (hasWebBuild) {

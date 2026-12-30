@@ -66,10 +66,10 @@ async function createAdmin(db: ReturnType<typeof createTestDatabase>) {
 }
 
 describe('seeds de identidad', () => {
-  it('crean 15 permisos, 3 roles y las concesiones iniciales', () => {
+  it('crean 17 permisos, 3 roles y las concesiones iniciales', () => {
     const db = createTestDatabase()
 
-    expect(count(db, 'permissions')).toBe(15)
+    expect(count(db, 'permissions')).toBe(17)
     expect(count(db, 'roles')).toBe(3)
 
     const admin = findProtectedRole(db)!
@@ -82,7 +82,7 @@ describe('seeds de identidad', () => {
         name: admin.name,
         isProtected: true,
       }),
-    ).toHaveLength(15)
+    ).toHaveLength(17)
     expect(
       resolvePermissions(db, {
         id: editor.id,
